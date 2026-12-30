@@ -52,9 +52,14 @@ const char *pt_render(Scene *s,unsigned w,unsigned h,const float *backdrop,float
   if (!w || !h || (uint64_t)w*h>33554432 || !out) return "invalid Scene3D dimensions";
   // Match macOS bs_trace_oidn_enabled(): only literal "oidn" selects OIDN, and
   // it applies at denoise_passes == 0 as well as > 0.
+#ifdef _WIN32
+  const bool oidn=false;
   const char *denoise=getenv("BLOODSHOT_DENOISE");
   if (denoise && strcmp(denoise,"oidn")==0)
     return "BLOODSHOT_DENOISE=oidn is not supported on this platform (requires the Metal backend)";
+#else
+  const bool oidn=pt_oidn_requested();
+#endif
   const float *c=s->packet;
   if (s->fire) {
     bool active=false;
@@ -74,7 +79,7 @@ const char *pt_render(Scene *s,unsigned w,unsigned h,const float *backdrop,float
   if (!error) error=pt_aov_begin(&aov,(unsigned)c[BS_CAM_DENOISE_PASSES],w,h);
   if (error) goto done;
   bool need_denoise=c[BS_CAM_DENOISE_PASSES]!=0;
-  bool filter_here=need_denoise && !c[BS_CAM_HISTORY_COUNT];
+  bool filter_here=(need_denoise || oidn) && !c[BS_CAM_HISTORY_COUNT];
   bool need_guide=filter_here || s->reveal.mode!=0u || (aov.mask&PtAovGuides)!=0;
   bool need_media=(aov.mask&PtAovMedia)!=0;
   bool need_matte=(aov.mask&PtAovMatte)!=0;
@@ -135,6 +140,13 @@ const char *pt_render(Scene *s,unsigned w,unsigned h,const float *backdrop,float
   if (error) goto done;
   uint32_t tick=(uint32_t)c[BS_CAM_SAMPLE_TICK];
   if ((aov.mask&PtAovDefault) && (error=pt_aov_write(&aov,PtAovDefault,&e,tick))) goto done;
+#ifndef _WIN32
+  if (filter_here && oidn) {
+    // OIDN takes the light as one image, which the CPU and wgpu tracers split.
+    if (e.has_glossy && e.glossy) for (size_t j=0;j<n;j++) e.output[j].xyz+=e.glossy[j].xyz;
+    if ((error=pt_oidn(&e))) goto done;
+  } else
+#endif
   if (filter_here) pt_filter(&e,tmp);
   if ((error=pt_photons(&e))) goto done;
   if ((error=pt_shafts(&e))) goto done;

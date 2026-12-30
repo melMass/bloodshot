@@ -29,6 +29,7 @@ Package {
                 "linux/trace/vk/device.c", "linux/trace/vk/memory.c", "linux/trace/vk/geometry.c",
                 "linux/trace/vk/atlas.c", "linux/trace/vk/cache.c", "linux/trace/vk/pipeline.c",
                 "linux/trace/vk/dispatch.c",
+                "linux/trace/oidn.c",
                 "linux/trace/air.c",
                 "linux/trace/aov.c",
                 "linux/trace/bsdf.c",

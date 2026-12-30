@@ -227,6 +227,8 @@ void pt_init_ggx(void);
 void pt_init_ggx_aniso(void);
 const void *pt_energy(size_t *n);
 const char *pt_vulkan(Scene *s,Exposure *e,bool force);
+bool pt_oidn_requested(void);
+const char *pt_oidn(Exposure *e);
 const char *pt_gpu(Scene *s,Exposure *e,bool *active);
 Lobes pt_finish(const Material *m,const Surface *s,V view);
 Response pt_eval(const Lobes *l,V dir);

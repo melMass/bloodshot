@@ -93,6 +93,11 @@ static const char *record(Scene *s,History *h,Exposure e,V4 *tmp,Slot *slot,bool
   if (has_groups) *has_groups=e.has_groups;
   // A tight spatial prefilter of this exposure only. Filtering the blend
   // instead can leak stale illumination into a newly uncovered pixel.
+#ifndef _WIN32
+  if (pt_oidn_requested()) {
+    if ((err=pt_oidn(&e))) { discard(slot); return err; }
+  } else
+#endif
   pt_filter(&e,tmp);
   for (size_t j=0;j<n;j++) {
     V4 v=slot->raw[j];
