@@ -69,7 +69,7 @@ impl Painter for PrimaryProbe {
 }
 
 test "bloodshot.gpu: post-Scene3D stamps read first-hit ray distance, AetherVol transmission and fresh HDR snapshots" {
-    if std.os.target_os()>1u8 { return }
+    if std.os.target_os()!=1u8 { return }
     provide { Host, ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv } {
         check_primary_output(1u32)?
     }
@@ -102,9 +102,7 @@ priv fn check_primary_output(trace_detail: u32) needs { Host, ui.WindowHost, std
     let (pid,nonce)=std.sys.Fs.temp_seed("primary")
     let reader=SceneReader.open(scene,spec)?
     let failure: Option<Error> = try {
-        // The combined pass needs cryo fields, which only Metal traces.
-        let passes=if std.os.target_os()==1u8 { 3i64 } else { 2i64 }
-        for pass in 0..passes {
+        for pass in 0..3 {
             scene.rig.combined=pass==2
             scene.rig.backdrop=pass==1
             let path=std.path.join_in(std.path.host_flavor(), std.sys.Fs.resolve("target") ?? "target","primary-${pid}-${nonce}-$pass.exr")
@@ -161,5 +159,102 @@ kernel void bad(device uchar4 *img [[buffer(0)]], texture2d<float,access::read> 
         }
         assert Host.shader_compile_msl(bad.source(),bad.entry)==0
         assert host_err_text(HostErrorChannel.Custom,"probe").contains("texture(10)")
+    }
+}
+
+// Judge each value inside the kernel, so 8-bit output is enough to read the verdict.
+priv const EYE_RAY_MSL: str = "
+kernel void size_only(device half4 *img [[buffer(0)]], constant BmCustomUni &u [[buffer(1)]],
+                      const device half4 *src [[buffer(2)]], texture2d<float,access::read> rays [[texture(10)]],
+                      uint2 p [[thread_position_in_grid]]) {
+    device half4 &out=img[p.y*u.stride+p.x];
+    bool ok=rays.get_width()==u.w && rays.get_height()==u.h && out.a>=0.h;
+    out=half4(ok ? 8.f : 0.f,src[p.y*u.stride+p.x].g,0.f,out.a);
+}
+kernel void judge(device half4 *img [[buffer(0)]], constant BmCustomUni &u [[buffer(1)]],
+                  const device half4 *src [[buffer(2)]], texture2d<float,access::read> rays [[texture(10)]],
+                  uint2 p [[thread_position_in_grid]]) {
+    device half4 &out=img[p.y*u.stride+p.x];
+    float2 ray=rays.read(p).rg;
+    bool ok=false;
+    // The first stamp of the frame left 8 in red and the traced light in green.
+    float4 plate=float4(src[p.y*u.stride+p.x]);
+    if (plate.r==8.f) {
+        if (p.x<40) ok=ray.x>5.3f && ray.x<5.9f && ray.y==1.f && plate.g>11.f;
+        else if (p.x>=80) ok=ray.x==1e30f && ray.y==1.f && plate.g==4.f;
+        // Smoke hides the sky behind it, and scatters a little of its own.
+        else ok=ray.x==1e30f && ray.y<0.5f && plate.g>4.f*ray.y-0.01f && plate.g<4.f*ray.y+2.f;
+    }
+    out=half4(half3(ok ? 8.f : 0.f),out.a);
+}"
+
+@derive(Copy)
+priv struct EyeRayProbe { box:MeshId, field:MeshId, size:bloodshot.gpu.ShaderId, judge:bloodshot.gpu.ShaderId, traced:bool=true, texels:bool=true }
+
+impl Painter for EyeRayProbe {
+    fn draw(r:EyeRayProbe,sample:Sample,mut stage:Stage,mut view:ui.View<PreviewMsg>) {
+        view.stack("probe", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v => () }
+        let params=bloodshot.gpu.CustomParams.zero()
+        stage.full_frame(r.size.stamp(params),0.0)
+        if r.traced {
+            let cam=Camera3D { eye:v3(0.0,1.5,5.5),target:v3(0.0,1.5,0.0),fov_y_deg:36.0,focus_distance:5.5 }
+            let cell=AirBox3D { center:v3(0.55,1.5,0.0),half_size:v3(1.35,1.5,1.35) }
+            stage.scene3d.begin(cam,Trace3D {
+                sample_key:.Some(17u64),spp:4u32,bounces:1u32,exposure:1.0,environment:v3(4.0,4.0,4.0)
+                air:Air3D { bounds:.Some(cell) }
+            })
+            stage.scene3d.instance(r.box,Transform3D.at(v3(-1.75,1.5,0.0)),Material3D { emission:v3(12.0,12.0,12.0) })
+            if r.texels {
+                stage.scene3d.plume(r.field,Plume3D {
+                    base:v3(0.55,0.35,0.0),radius:0.45,height:1.8,age_s:0.65,velocity:v3(0.0,2.2,0.0)
+                    radiance:v3(0.0,0.0,0.0),soot:120.0,resolution:32u32,seed:17u64
+                })
+            }
+        }
+        if r.texels { stage.full_frame(r.judge.stamp(params),0.0) }
+        stage.set_cinema_grade(bloodshot.gpu.CinemaGrade.studio_neutral())
+    }
+}
+
+test "bloodshot.gpu: portable post-Scene3D stamps read eye-ray distance, transmission and the traced plate" {
+    if std.os.target_os()>1u8 { return }
+    provide { Host, ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv } {
+        let g=Geometry3D {}
+        let box=g.add(Mesh3D.slab(v3(1.0,1.5,0.4),0.0))
+        let field=g.add(Mesh3D.panel())
+        let shaders=bloodshot.gpu.ShaderTable {}
+        let size=shaders.add(bloodshot.gpu.CustomShaderSpec { id:0u32,name:"size",entry:"size_only",msl:EYE_RAY_MSL })?
+        let judge=shaders.add(bloodshot.gpu.CustomShaderSpec { id:0u32,name:"judge",entry:"judge",msl:EYE_RAY_MSL })?
+        let spec=CanvasSpec { width_px:EvenPx(90u32),height_px:EvenPx(48u32),scale:.OneX,
+            shutter_samples:SubSamples(1u8),..CanvasSpec.hd1080p60() }
+        let scene=Scene<EyeRayProbe> {
+            title:"Eye rays",rig:EyeRayProbe { box,field,size,judge },geometry:move g,shaders:move shaders,
+            spec,duration_ns:NS_PER_S,tl:CompiledTimeline { tracks:[],segs:[],beats:[],duration_ns:NS_PER_S },audio:[]
+        }
+        let blur=BlurConfig { mode:.Fixed { samples:spec.shutter_samples },kernel:.Hann,dither:false }
+        let pixels=std.buf.filled<u8>(spec.frame_bytes(),0u8)
+        let out=std.buf.slice_mut<u8>(mut pixels,0,spec.frame_bytes())
+        let reader=SceneReader.open(scene,spec)?
+        defer { reader.close() }
+        reader.read_bgra(scene,0,blur,mut out)?
+        // Box, sky, and the sooty column between them.
+        assert out[4u64*(24*90+20)]>200u8
+        assert out[4u64*(24*90+84)]>200u8
+        let smoke=0u64
+        for y in 0..48 {
+            for x in 40..66 { if out[4*(y*90+x)]>200u8 { smoke+=1 } }
+        }
+        assert smoke>10
+        // Only the size is read: the traced plate must still reach the stamp.
+        scene.rig.texels=false
+        reader.read_bgra(scene,0,blur,mut out)?
+        // BGRA: red is the verdict, green the light that was traced.
+        assert out[4u64*(24*90+20)+2]>200u8 && out[4u64*(24*90+84)+2]>200u8
+        assert out[4u64*(24*90+20)+1]>150u8 && out[4u64*(24*90+20)]<out[4u64*(24*90+20)+1]
+        scene.rig.traced=false
+        let refused=try { reader.read_bgra(scene,0,blur,mut out)?; false } catch {
+            Error { kind,detail } => kind is .Host && detail.contains("texture(10)")
+        }
+        assert refused
     }
 }
