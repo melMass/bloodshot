@@ -273,7 +273,7 @@ source target/win/env.sh
 Direct tracing loads `libvulkan.so.1` or the system `vulkan-1.dll` at runtime.
 The device needs Vulkan 1.2, a compute queue, and `VK_KHR_acceleration_structure`,
 `VK_KHR_ray_query`, `VK_KHR_buffer_device_address` and `VK_KHR_deferred_host_operations`.
-It also needs eight storage buffers per stage, filterable RGBA32F and enough
+It also needs ten storage buffers per stage, filterable RGBA32F and enough
 storage range for the frame (96 bytes per pixel), geometry and lighting tables.
 For example, the 1080p frame alone needs a storage buffer of about 190 MiB.
 Set `BLOODSHOT_GPU_INFO=1` to see the adapter, fallback reason, cache status,
@@ -284,11 +284,17 @@ between frames, visibility and reflection sets, vertex paint, GGX, metal,
 clearcoat, diffuse transmission, smooth dielectric glass, thin walls and
 emission. It supports filtered material maps, area lights, spherical or
 point sources, spotlights, directional disks, HDR environments, depth of
-field, analytic height fog, contact shadows, spatial denoising and
-`BLOODSHOT_AOV_DIR`. Each rendering thread retains mesh acceleration structures
+field, analytic height fog, contact shadows, spatial denoising, the eye rays of
+`texture(10)` stamps and `BLOODSHOT_AOV_DIR`. Each rendering thread retains mesh acceleration structures
 and rebuilds the instance hierarchy per frame. The compute shader samples
 lights by power and area and combines light and material samples using
 multiple importance sampling. Shader execution reordering stays off.
+
+Moving instances and moving cameras blur on the direct path. Ray queries have no
+time of their own, so the tracer builds one instance hierarchy for each of 64
+shutter slices (fewer above 4,096 instances, down to 8) and each sample traces
+the slice its shutter time falls in. Blur longer than about 64 pixels with few
+samples can therefore differ slightly from the CPU.
 
 Each submission traces at most eight samples per pixel for a horizontal
 slice. Slice height shrinks as resolution or bounce count rises. Up to eight
@@ -296,8 +302,8 @@ submissions can be in flight. The tracer reads back the completed frame and
 its guides together. These bounds reduce watchdog risk on Windows; the
 execution time of a batch still depends on the GPU and scene.
 
-`auto` hands unsupported scenes to wgpu. Examples include deforming meshes,
-temporal history, reservoir reuse, probe grids, photons, plumes, grooms,
+`auto` hands unsupported scenes to wgpu. Examples include meshes that
+deform during the exposure, moving lights and cards, temporal history, reservoir reuse, probe grids, photons, plumes, grooms,
 `SphereCloud3D` and active `Medium3D`. Direct Vulkan supports `Scene3D.star`
 and `Material3D.fiber` on explicit tube and ribbon meshes. It supports
 `triplanar_scale`, `specular_aa`, `dielectric_priority` and `matte_group`,

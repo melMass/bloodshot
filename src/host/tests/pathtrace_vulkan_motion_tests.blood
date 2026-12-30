@@ -1,0 +1,136 @@
+/// Shutter motion on the Vulkan tracer: analytic coverage, tracked subjects,
+/// and parity with the Linux CPU tracer for turning, lit and shadowed objects.
+namespace bloodshot
+
+priv fn render_vulkan_motion_cases(dir: str, mode: str)
+    needs { Host, std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let g = Geometry3D {}
+    let panel = g.add(Mesh3D.panel())
+    let slab = g.add(Mesh3D.slab(v3(1.6, 0.5, 0.3), 0.0))
+    let ball = g.add(Mesh3D.sphere(0.4, 3))
+    let red = Material3D { emission: v3(1.0, 0.0, 0.0) }
+    let still = Camera3D.photograph(v3(0.0, 0.0, 3.0), v3(0.0, 0.0, 0.0), 3.0, 0.024, 0.036, 0.0)
+
+    // The right edge starts sixteen pixels right of the frame's left edge and
+    // sweeps sixteen more. The panel is wide enough to cover everything left of it.
+    let ramp = Scene3D {}
+    ramp.begin(still, Trace3D { spp: 256u32, bounces: 1u32, firefly_limit: 0.0, environment: v3(0.0, 0.0, 1.0) })
+    ramp.moving_instance(panel, Transform3D.at(v3(-2.5, 0.0, 0.0)).scaled(4.0, 4.0, 1.0),
+                         Transform3D.at(v3(-1.5, 0.0, 0.0)).scaled(4.0, 4.0, 1.0), red)
+    save_parity_case(dir, mode, "ramp", g, ramp, 48u32, 32u32)?
+
+    // An edge carried along with a moving camera stays pixel-sharp through a lens.
+    let lens = Camera3D.photograph(v3(0.0, 0.0, 3.0), v3(0.0, 0.0, 0.0), 3.0, 0.024, 0.036, 0.52)
+    let step = v3(1.25, 0.0, 0.0)
+    let end = Camera3D { eye: lens.eye.add(step), target: lens.target.add(step), ..lens }
+    let track = Scene3D {}
+    track.begin_shutter(lens, end, Trace3D { spp: 24u32, bounces: 1u32, environment: v3(0.0, 0.0, 1.0) })
+    let half = Transform3D.at(v3(-4.0, 0.0, 0.0)).scaled(8.0, 8.0, 1.0)
+    track.moving_instance(panel, half, Transform3D.at(v3(-2.75, 0.0, 0.0)).scaled(8.0, 8.0, 1.0), red)
+    save_parity_case(dir, mode, "track", g, track, 48u32, 32u32)?
+
+    // A slab turns through 1.9 radians above a floor while a ball crosses it.
+    // Normals, shadows and bounced light must all follow the pose each ray met.
+    let floor = Transform3D.at(v3(0.0, -0.6, 0.0)).pitch(-0.5 * std.f32.PI).scaled(8.0, 8.0, 1.0)
+    let view = Camera3D.photograph(v3(0.0, 1.2, 4.0), v3(0.0, -0.1, 0.0), 4.0, 0.030, 0.036, 0.03)
+    let config = Trace3D { sample_key: .Some(811u64), spp: 512u32, bounces: 3u32, firefly_limit: 0.0, environment: v3(0.3, 0.35, 0.4) }
+    let turn = Scene3D {}
+    turn.begin(view, config.clone())
+    light_motion_stage(mut turn, panel, floor)
+    turn.moving_instance_trs(slab, Transform3D {}.yaw(-0.9), Transform3D.at(v3(0.3, 0.2, 0.0)).yaw(1.0),
+                             Material3D { albedo: v3(0.8, 0.3, 0.2), roughness: 0.35 })
+    turn.moving_instance(ball, Transform3D.at(v3(-1.3, 0.1, 0.5)), Transform3D.at(v3(-0.6, 0.5, 0.7)),
+                         Material3D { albedo: v3(0.2, 0.5, 0.8), roughness: 0.6 })
+    save_parity_case(dir, mode, "turn", g, turn, 48u32, 32u32)?
+
+    // Light that enters skin leaves it at the pose the ray met, by either method.
+    let skin = Scene3D {}
+    skin.begin(view, config.clone())
+    light_motion_stage(mut skin, panel, floor)
+    skin.moving_instance_trs(slab, Transform3D {}.yaw(-0.9), Transform3D.at(v3(0.3, 0.2, 0.0)).yaw(1.0),
+        Material3D { albedo: v3(0.8, 0.55, 0.42), roughness: 0.5, subsurface: 1.0, subsurface_radius: v3(0.22, 0.07, 0.03) })
+    skin.moving_instance(ball, Transform3D.at(v3(-1.3, 0.1, 0.5)), Transform3D.at(v3(-0.6, 0.5, 0.7)),
+        Material3D {
+            albedo: v3(0.8, 0.55, 0.42), roughness: 0.5, subsurface: 1.0, subsurface_radius: v3(0.2, 0.08, 0.04)
+            subsurface_random_walk: true
+        })
+    save_parity_case(dir, mode, "skin", g, skin, 48u32, 32u32)?
+
+    // The inclusions of a rolling ball turn with its travel and its outline stays rigid.
+    let roll = Scene3D {}
+    roll.begin(view, config.clone())
+    light_motion_stage(mut roll, panel, floor)
+    roll.rolling_sphere(ball, Transform3D.at(v3(-1.1, -0.2, 0.2)).yaw(0.5), v3(-0.6, -0.2, 0.5),
+        Material3D { albedo: v3(0.83, 0.5, 0.4), grain: .Agate, texture_strength: 0.97, base_ior: 1.01, roughness: 0.75 })
+    roll.moving_instance(ball, Transform3D.at(v3(0.4, -0.2, 0.2)), Transform3D.at(v3(0.9, -0.2, 0.5)),
+        Material3D { albedo: v3(0.83, 0.5, 0.4), grain: .Agate, texture_strength: 0.97, roughness: 0.75 })
+    save_parity_case(dir, mode, "roll", g, roll, 48u32, 32u32)?
+
+    // Only the camera moves: it travels, rolls, zooms, refocuses and opens up.
+    let far = Camera3D { roll_deg: 25.0, ..Camera3D.photograph(v3(0.7, 1.5, 3.4), v3(0.2, 0.0, 0.1), 3.2, 0.038, 0.036, 0.08) }
+    let pan = Scene3D {}
+    pan.begin_shutter(view, far, config)
+    light_motion_stage(mut pan, panel, floor)
+    pan.instance(slab, Transform3D {}.yaw(0.4), Material3D { albedo: v3(0.8, 0.3, 0.2), roughness: 0.35 })
+    save_parity_case(dir, mode, "pan", g, pan, 48u32, 32u32)?
+}
+
+priv fn light_motion_stage(mut s: Scene3D, panel: MeshId, floor: Transform3D) {
+    s.instance(panel, floor, Material3D { albedo: v3(0.7, 0.7, 0.7), roughness: 0.8 })
+    s.softbox(panel, v3(1.5, 2.5, 1.5), v3(0.6, 0.0, -0.6), v3(0.0, -0.6, 0.0), v3(9.0, 8.5, 8.0))
+}
+
+test "bloodshot: Vulkan shutter motion matches the analytic sweep and the Linux CPU" {
+    if std.os.target_os() != 0u8 { return }
+    provide { Host, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        let role = std.sys.Env.var("BLOODSHOT_VK_MOTION_ROLE") ?? ""
+        if role.len() == 0 && (std.sys.Env.var("BLOODSHOT_TRACE") ?? "") != "vulkan" { return }
+        if role.len() > 0 {
+            render_vulkan_motion_cases(std.sys.Env.var("BLOODSHOT_VK_MOTION_DIR") ?? "", role)?
+            return
+        }
+        let (pid, nonce) = std.sys.Fs.temp_seed("vk-motion")
+        let dir = "target/vk_motion_${pid}_${nonce}"
+        std.sys.Fs.make_dir_all(dir)?
+        defer { std.sys.Fs.remove_tree(dir) ?? () }
+        for mode in ["cpu", "vulkan"] {
+            let out = reexec_self_with_env(
+                ["BLOODSHOT_VK_MOTION_ROLE", "BLOODSHOT_VK_MOTION_DIR", "BLOODSHOT_TRACE", "BLOODSHOT_GPU_INFO", "BLOODSHOT_AOV_DIR", "BLOODSHOT_AOV"],
+                [("BLOODSHOT_VK_MOTION_ROLE", mode.clone()), ("BLOODSHOT_VK_MOTION_DIR", dir.clone()), ("BLOODSHOT_TRACE", mode.clone()), ("BLOODSHOT_GPU_INFO", "1")],
+            )?
+            if !(out.status is std.sys.Exit.Code { code: 0u8 }) {
+                let msg = "vulkan motion child '$mode' failed: ${out.stderr} ${out.stdout}"
+                std.sys.Stdio.eprintln(msg)
+                fail err(ErrorKind.Host, msg)
+            }
+            if mode == "vulkan" { assert out.stderr.contains("trace: vulkan 48x32") }
+        }
+        let ramp = read_le_floats("${dir}/vulkan_ramp.bin")?
+        let track = read_le_floats("${dir}/vulkan_track.bin")?
+        for x in 0..48 {
+            let expected = ui.clamp01((31.5 - x.to_f32()) / 16.0)
+            let total = 0.0f32
+            for y in 0..32 {
+                let k = 4 * (y * 48 + x)
+                total += ramp[k]
+                assert track[k] == (if x < 24 { 1.0f32 } else { 0.0f32 })
+            }
+            assert (total / 32.0 - expected).abs() < 0.01
+        }
+        for name in ["turn", "skin", "roll", "pan"] {
+            let a = read_le_floats("${dir}/cpu_${name}.bin")?
+            let b = read_le_floats("${dir}/vulkan_${name}.bin")?
+            let worst = 0.0f32
+            let sum = 0.0f32
+            for i in 0..a.len() {
+                if i % 4 == 3 { continue }
+                let d = (a[i] - b[i]).abs()
+                sum += d
+                if d > worst { worst = d }
+            }
+            let mean = sum / (48.0 * 32.0 * 3.0)
+            std.sys.Stdio.eprintln("motion parity ${name}: mean ${mean} worst ${worst}")
+            assert mean < 0.0003 && worst < 0.008
+        }
+    }
+}

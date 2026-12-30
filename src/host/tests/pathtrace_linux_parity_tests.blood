@@ -411,6 +411,8 @@ priv fn trace_denoise_env_sample(passes: u32) -> Vec<f32> needs { Host } fails {
 priv fn run_denoise_env_child(role: str, out_path: str)
     needs { Host, std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     if role == "oidn" {
+        // Linux loads the library at runtime; Windows refuses the mode outright.
+        let linux = std.os.target_os() == 0u8
         for passes in [2u32, 0u32] {
             let rejected = try {
                 let _ = trace_denoise_env_sample(passes)?
@@ -418,7 +420,8 @@ priv fn run_denoise_env_child(role: str, out_path: str)
             } catch {
                 Error { detail, .. } => {
                     std.sys.Stdio.eprintln("denoise=oidn passes=$passes err=$detail")
-                    detail.contains("BLOODSHOT_DENOISE=oidn") && detail.contains("not supported")
+                    if linux { detail.contains("cannot load Open Image Denoise") && detail.contains("BLOODSHOT_OIDN_LIB") }
+                    else { detail.contains("BLOODSHOT_DENOISE=oidn") && detail.contains("not supported") }
                 }
             }
             if !rejected {
@@ -443,6 +446,7 @@ priv fn spawn_denoise_env_child(role: str, mode: Option<str>, out_path: str)
         ("BLOODSHOT_DENOISE_TEST_OUT", out_path.clone()),
     ]
     if mode is .Some(v) { pairs.push(("BLOODSHOT_DENOISE", v.clone())) }
+    if role == "oidn" { pairs.push(("BLOODSHOT_OIDN_LIB", "/nonexistent/libOpenImageDenoise.so.2")) }
     let out = reexec_self_with_env(
         ["BLOODSHOT_DENOISE", "BLOODSHOT_OIDN_LIB", "BLOODSHOT_DENOISE_TEST_ROLE", "BLOODSHOT_DENOISE_TEST_OUT"],
         pairs.view_of(),
@@ -454,7 +458,7 @@ priv fn spawn_denoise_env_child(role: str, mode: Option<str>, out_path: str)
     }
 }
 
-test "bloodshot.gpu: BLOODSHOT_DENOISE=oidn is rejected off macOS while unset, auto, and atrous match" {
+test "bloodshot.gpu: BLOODSHOT_DENOISE=oidn reports a missing library while unset, auto, and atrous match" {
     if std.os.target_os() == 1u8 { return }
     provide { Host, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
         let role = std.sys.Env.var("BLOODSHOT_DENOISE_TEST_ROLE") ?? ""

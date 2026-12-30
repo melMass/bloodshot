@@ -180,8 +180,10 @@ kernel void judge(device half4 *img [[buffer(0)]], constant BmCustomUni &u [[buf
     // The first stamp of the frame left 8 in red and the traced light in green.
     float4 plate=float4(src[p.y*u.stride+p.x]);
     if (plate.r==8.f) {
-        if (p.x<40) ok=ray.x>5.3f && ray.x<5.9f && ray.y==1.f && plate.g>11.f;
+        if (p.x<40) ok=ray.x>5.3f && ray.x<5.9f && abs(ray.y-exp(-u.params[0]*ray.x))<0.004f && plate.g>5.f;
         else if (p.x>=80) ok=ray.x==1e30f && ray.y==1.f && plate.g==4.f;
+        // Mist dims the sky behind it.
+        else if (u.params[0]>0) ok=ray.x==1e30f && (p.x<64 ? ray.y<0.9f : ray.y==1.f);
         // Smoke hides the sky behind it, and scatters a little of its own.
         else ok=ray.x==1e30f && ray.y<0.5f && plate.g>4.f*ray.y-0.01f && plate.g<4.f*ray.y+2.f;
     }
@@ -189,22 +191,29 @@ kernel void judge(device half4 *img [[buffer(0)]], constant BmCustomUni &u [[buf
 }"
 
 @derive(Copy)
-priv struct EyeRayProbe { box:MeshId, field:MeshId, size:bloodshot.gpu.ShaderId, judge:bloodshot.gpu.ShaderId, traced:bool=true, texels:bool=true }
+priv struct EyeRayProbe { box:MeshId, field:MeshId, size:bloodshot.gpu.ShaderId, judge:bloodshot.gpu.ShaderId, traced:bool=true, texels:bool=true, fog:f32=0.0 }
 
 impl Painter for EyeRayProbe {
     fn draw(r:EyeRayProbe,sample:Sample,mut stage:Stage,mut view:ui.View<PreviewMsg>) {
         view.stack("probe", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v => () }
-        let params=bloodshot.gpu.CustomParams.zero()
+        let params=bloodshot.gpu.CustomParams.zero().set(0,r.fog)
         stage.full_frame(r.size.stamp(params),0.0)
         if r.traced {
             let cam=Camera3D { eye:v3(0.0,1.5,5.5),target:v3(0.0,1.5,0.0),fov_y_deg:36.0,focus_distance:5.5 }
             let cell=AirBox3D { center:v3(0.55,1.5,0.0),half_size:v3(1.35,1.5,1.35) }
             stage.scene3d.begin(cam,Trace3D {
                 sample_key:.Some(17u64),spp:4u32,bounces:1u32,exposure:1.0,environment:v3(4.0,4.0,4.0)
-                air:Air3D { bounds:.Some(cell) }
+                air:Air3D { bounds:.Some(cell) },fog:Fog { density:r.fog }
             })
-            stage.scene3d.instance(r.box,Transform3D.at(v3(-1.75,1.5,0.0)),Material3D { emission:v3(12.0,12.0,12.0) })
-            if r.texels {
+            let light=Material3D { emission:v3(12.0,12.0,12.0) }
+            let at=Transform3D.at(v3(-1.75,1.5,0.0))
+            if r.fog>0.0 {
+                stage.scene3d.mist(r.field,Transform3D.at(v3(0.4,1.5,0.0)).scaled(0.6,0.9,0.6),Mist3D { extinction:v3(1.5,1.5,1.5) })
+            }
+            // The fogged scene also slides, so rays meet the box at its shutter pose.
+            if r.fog>0.0 { stage.scene3d.moving_instance(r.box,at,Transform3D.at(v3(-1.70,1.5,0.0)),light) }
+            else { stage.scene3d.instance(r.box,at,light) }
+            if r.texels && r.fog==0.0 {
                 stage.scene3d.plume(r.field,Plume3D {
                     base:v3(0.55,0.35,0.0),radius:0.45,height:1.8,age_s:0.65,velocity:v3(0.0,2.2,0.0)
                     radiance:v3(0.0,0.0,0.0),soot:120.0,resolution:32u32,seed:17u64
@@ -216,21 +225,45 @@ impl Painter for EyeRayProbe {
     }
 }
 
+priv fn eye_ray_scene(fog:f32) -> Scene<EyeRayProbe> needs { Host } fails { Error } {
+    let g=Geometry3D {}
+    let box=g.add(Mesh3D.slab(v3(1.0,1.5,0.4),0.0))
+    let field=g.add(Mesh3D.panel())
+    let shaders=bloodshot.gpu.ShaderTable {}
+    let size=shaders.add(bloodshot.gpu.CustomShaderSpec { id:0u32,name:"size",entry:"size_only",msl:EYE_RAY_MSL })?
+    let judge=shaders.add(bloodshot.gpu.CustomShaderSpec { id:0u32,name:"judge",entry:"judge",msl:EYE_RAY_MSL })?
+    let spec=CanvasSpec { width_px:EvenPx(90u32),height_px:EvenPx(48u32),scale:.OneX,
+        shutter_samples:SubSamples(1u8),..CanvasSpec.hd1080p60() }
+    Scene<EyeRayProbe> {
+        title:"Eye rays",rig:EyeRayProbe { box,field,size,judge,fog },geometry:move g,shaders:move shaders,
+        spec,duration_ns:NS_PER_S,tl:CompiledTimeline { tracks:[],segs:[],beats:[],duration_ns:NS_PER_S },audio:[]
+    }
+}
+
+test "bloodshot.gpu: post-Scene3D stamps read fog and mist transmission and the distance of a moving box" {
+    if std.os.target_os()>1u8 { return }
+    provide { Host, ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv } {
+        let scene=eye_ray_scene(0.15)?
+        let spec=scene.spec
+        let blur=BlurConfig { mode:.Fixed { samples:spec.shutter_samples },kernel:.Hann,dither:false }
+        let pixels=std.buf.filled<u8>(spec.frame_bytes(),0u8)
+        let out=std.buf.slice_mut<u8>(mut pixels,0,spec.frame_bytes())
+        let reader=SceneReader.open(scene,spec)?
+        defer { reader.close() }
+        reader.read_bgra(scene,0,blur,mut out)?
+        for y in 18..30 {
+            for x in 17..25 { assert out[4*(y*90+x)]>200u8 }
+            for x in 47..54 { assert out[4*(y*90+x)]>200u8 }
+            for x in 64..90 { assert out[4*(y*90+x)]>200u8 }
+        }
+    }
+}
+
 test "bloodshot.gpu: portable post-Scene3D stamps read eye-ray distance, transmission and the traced plate" {
     if std.os.target_os()>1u8 { return }
     provide { Host, ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv } {
-        let g=Geometry3D {}
-        let box=g.add(Mesh3D.slab(v3(1.0,1.5,0.4),0.0))
-        let field=g.add(Mesh3D.panel())
-        let shaders=bloodshot.gpu.ShaderTable {}
-        let size=shaders.add(bloodshot.gpu.CustomShaderSpec { id:0u32,name:"size",entry:"size_only",msl:EYE_RAY_MSL })?
-        let judge=shaders.add(bloodshot.gpu.CustomShaderSpec { id:0u32,name:"judge",entry:"judge",msl:EYE_RAY_MSL })?
-        let spec=CanvasSpec { width_px:EvenPx(90u32),height_px:EvenPx(48u32),scale:.OneX,
-            shutter_samples:SubSamples(1u8),..CanvasSpec.hd1080p60() }
-        let scene=Scene<EyeRayProbe> {
-            title:"Eye rays",rig:EyeRayProbe { box,field,size,judge },geometry:move g,shaders:move shaders,
-            spec,duration_ns:NS_PER_S,tl:CompiledTimeline { tracks:[],segs:[],beats:[],duration_ns:NS_PER_S },audio:[]
-        }
+        let scene=eye_ray_scene(0.0)?
+        let spec=scene.spec
         let blur=BlurConfig { mode:.Fixed { samples:spec.shutter_samples },kernel:.Hann,dither:false }
         let pixels=std.buf.filled<u8>(spec.frame_bytes(),0u8)
         let out=std.buf.slice_mut<u8>(mut pixels,0,spec.frame_bytes())
