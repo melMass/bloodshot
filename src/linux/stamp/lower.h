@@ -477,7 +477,13 @@ static inline bool bs_stamp_lower_refs(const char *src, size_t len,
   BsBuf a = {0}, b = {0};
   BsMap kinds = {0};
   bool ok = false;
+  if (out_name && strcmp(out_ty, "uint") != 0) {
+    if (!bs_lower_local_refs(src, len, out_name, out_ty, &b, err)) goto done;
+    src = bs_buf_cstr(&b);
+    len = b.len;
+  }
   if (!bs_lower_syntax(src, len, &a, err)) goto done;
+  bs_buf_clear(&b);
   if (!bs_lower_stmts_and_spans(bs_buf_cstr(&a), a.len, &kinds, &b, err)) goto done;
   bs_buf_swap(&a, &b);
   bs_buf_clear(&b);

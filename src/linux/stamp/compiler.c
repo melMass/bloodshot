@@ -98,7 +98,7 @@ static bool run_glslc(const char *name,FILE *in,FILE *out,FILE *err) {
 static bool compile_variant(Compute *g,const BsStampVariant *v,Kernel *stages) {
   const uint32_t *h=v->header;
   uint32_t j=h[0];
-  if (j>=Stages || stages[j].pipe || h[1]>1 || h[2]>255 || h[3]>1023 || (h[4]&~h[3]))
+  if (j>=Stages || stages[j].pipe || h[1]>1 || h[2]>255 || h[3]>2047 || (h[4]&~h[3]))
     return stamp_error("stamp: invalid compiler output");
   FILE *in=scratch_file(),*out=scratch_file(),*err=scratch_file();
   uint32_t *code=NULL;

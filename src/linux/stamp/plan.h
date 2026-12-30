@@ -156,13 +156,16 @@ static inline bool bs_stamp_stage(const BsStampStageSpec *spec,
               }
             } else {
               bool arr = false, w = false;
-              if (!bs_parse_tex2d(ty, &arr, &w) || (planes & bit)) {
+              if (n == BsPrimaryPlane &&
+                  (strncmp(ty, "texture2d<float", 15) || !bs_parse_tex2d(ty, &arr, &w) || w)) {
+                parsed = bs_err_fmt(err, "texture(10) expects read-only texture2d<float>");
+              } else if (!bs_parse_tex2d(ty, &arr, &w) || (planes & bit)) {
                 parsed = bs_err_fmt(err, "unsupported texture(%u): %s", n, ty);
-              } else if (arr != (n == 3 || n >= 8)) {
+              } else if (arr != (n == 3 || n == 8 || n == 9)) {
                 parsed = bs_err_fmt(err, "texture(%u) dimension mismatch", n);
               } else if (n == 1 && !view) {
                 parsed = bs_err_fmt(err, "texture(1) requires an overlay");
-              } else if (n != 1 && !field && !(n == 0 && mapped)) {
+              } else if (n != 1 && n != BsPrimaryPlane && !field && !(n == 0 && mapped)) {
                 parsed = bs_err_fmt(err, "texture(%u) missing a data map or field", n);
               } else {
                 planes |= bit;
@@ -256,6 +259,10 @@ static inline bool bs_stamp_stage(const BsStampStageSpec *spec,
     goto done;
   }
   bool hdr = out_ty && !strcmp(out_ty, "half4");
+  if ((planes & (1u << BsPrimaryPlane)) && (!hdr || (planes & 2u))) {
+    bs_err_fmt(err, "texture(10) requires a half4 Scene3D pass; read color at buffer(2)");
+    goto done;
+  }
   if (snap_ty && (!out_ty || strcmp(snap_ty, out_ty) != 0)) {
     bs_err_fmt(err, "buffer(2) snapshot format mismatch");
     goto done;
@@ -307,11 +314,13 @@ static inline bool bs_stamp_stage(const BsStampStageSpec *spec,
 
   bs_buf_addf(out,
               "#define HDR %d\n#define VOLUME %d\n#define BAKE %d\n#define INDEX %d\n"
-              "#define SCATTER %d\n#define MAPPED %d\n#define LOOK %d\n#define PLATE %d\n",
+              "#define SCATTER %d\n#define MAPPED %d\n#define LOOK %d\n#define PLATE %d\n"
+              "#define PRIMARY %d\n",
               (int)hdr, (int)volume, (int)(which < Index || prepass),
               (int)(which == Index),
               (int)scatter, (int)mapped, (int)((bindings & 128u) != 0),
-              (int)((planes & 2u) != 0 && !volume));
+              (int)((planes & 2u) != 0 && !volume),
+              (int)((planes & (1u << BsPrimaryPlane)) != 0));
   bs_buf_add(out, prefix, prefix_len);
   bs_buf_push(out, '\n');
   bs_buf_add(out, support, support_len);

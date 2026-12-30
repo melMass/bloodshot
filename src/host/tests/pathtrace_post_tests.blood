@@ -10,12 +10,13 @@ kernel void probe(device half4 *img [[buffer(0)]], constant BmCustomUni &u [[buf
                   const device half4 *src [[buffer(2)]], texture2d<float,access::read> rays [[texture(10)]],
                   uint2 p [[thread_position_in_grid]]) {
     uint i=p.y*u.stride+p.x;
+    device half4 &out=img[i];
     if (u.params[0]>0) {
         uint q=p.y*u.stride+min(p.x+1,u.w-1);
-        img[i]=half4(src[i].rg,src[q].b+1.h,1.h);
+        out=half4(out.rg,src[q].b+1.h,1.h);
     } else {
         float2 ray=rays.read(p).rg;
-        img[i]=half4(ray.x==1e30f ? 12.f : min(ray.x,11.f),ray.y,src[i].r,1);
+        out=half4(ray.x==1e30f ? 12.f : min(ray.x,11.f),ray.y,src[i].r,1);
     }
 }"
 
@@ -68,7 +69,7 @@ impl Painter for PrimaryProbe {
 }
 
 test "bloodshot.gpu: post-Scene3D stamps read first-hit ray distance, AetherVol transmission and fresh HDR snapshots" {
-    if std.os.target_os()!=1u8 { return }
+    if std.os.target_os()>1u8 { return }
     provide { Host, ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv } {
         check_primary_output(1u32)?
     }
@@ -101,7 +102,9 @@ priv fn check_primary_output(trace_detail: u32) needs { Host, ui.WindowHost, std
     let (pid,nonce)=std.sys.Fs.temp_seed("primary")
     let reader=SceneReader.open(scene,spec)?
     let failure: Option<Error> = try {
-        for pass in 0..3 {
+        // The combined pass needs cryo fields, which only Metal traces.
+        let passes=if std.os.target_os()==1u8 { 3i64 } else { 2i64 }
+        for pass in 0..passes {
             scene.rig.combined=pass==2
             scene.rig.backdrop=pass==1
             let path=std.path.join_in(std.path.host_flavor(), std.sys.Fs.resolve("target") ?? "target","primary-${pid}-${nonce}-$pass.exr")
@@ -149,7 +152,7 @@ priv fn check_primary_output(trace_detail: u32) needs { Host, ui.WindowHost, std
 }
 
 test "bloodshot.gpu: primary ray texture requires a linear output" {
-    if std.os.target_os()!=1u8 { return }
+    if std.os.target_os()>1u8 { return }
     provide { Host } {
         let bad=bloodshot.gpu.CustomShaderSpec {
             id:0u32,name:"bad",entry:"bad",msl:"

@@ -49,6 +49,9 @@ const char *pt_raw(Scene *s,Exposure *e) {
   return err;
 }
 const char *pt_render(Scene *s,unsigned w,unsigned h,const float *backdrop,float *out) {
+  return pt_render_rays(s,w,h,backdrop,out,NULL);
+}
+const char *pt_render_rays(Scene *s,unsigned w,unsigned h,const float *backdrop,float *out,float *rays) {
   if (!w || !h || (uint64_t)w*h>33554432 || !out) return "invalid Scene3D dimensions";
   // Match macOS bs_trace_oidn_enabled(): only literal "oidn" selects OIDN, and
   // it applies at denoise_passes == 0 as well as > 0.
@@ -71,7 +74,9 @@ const char *pt_render(Scene *s,unsigned w,unsigned h,const float *backdrop,float
   World world;
   const char *error=pt_world(&world,s,c);
   size_t n=(size_t)w*h;
-  Exposure e={.world=&world,.width=w,.height=h,.roi_w=w,.roi_h=h,.control=s->control,.backdrop=backdrop};
+  Exposure e={.world=&world,.width=w,.height=h,.roi_w=w,.roi_h=h,.control=s->control,.backdrop=backdrop,.rays=(V2 *)rays};
+  // Pixels outside a cropped trace see nothing.
+  if (rays) for (size_t j=0;j<n;j++) { rays[2*j]=1e30f; rays[2*j+1]=1; }
   V4 *tmp=NULL;
   PlateScratch *ps=NULL;
   bool owned=true;

@@ -199,6 +199,12 @@ static bool expose(Compute *g,Batch *b,Program *p,void *data,const float *plate,
     if (!plate) return stamp_error("texture(1) requires a linear scene plate");
     if (!bs_upload(g,&b->plate,plate,n*16)) return stamp_error(g->error);
     calls[0].plane[1]=(Plane){u.w,u.h,0,257};
+  } else if (view.planes&PrimaryPlane) {
+    if (view.mask&PlateBinding) {
+      if (!plate) return stamp_error("texture(10) requires Scene3D on the base pass");
+      if (!bs_upload(g,&b->plate,plate,n*8)) return stamp_error(g->error);
+    }
+    calls[0].plane[10]=(Plane){u.w,u.h,0,257};
   }
   bool has_source=(view.buffers&4)!=0;
   if (has_source) {
@@ -296,12 +302,31 @@ const char *bs_custom(void *data,bool linear,const float *plate,unsigned w,unsig
   memcpy(u.change,p+27,5*sizeof(float));
   return dispatch(data,linear,plate,u,p[7]) ? NULL : stamp_diagnostic();
 }
-const char *bs_backplate(float *rects,uint32_t *count,unsigned w,unsigned h,float scale,float **out) {
+const char *bs_post_stamps(const BsPostStamps *post,float *data,const float *rays,unsigned w,unsigned h) {
+  for (uint32_t j=0;j<post->count;j+=2) {
+    const char *err=bs_custom(data,true,rays,w,h,post->scale,post->rects+16*j);
+    if (err) return err;
+  }
+  return NULL;
+}
+const char *bs_backplate(float *rects,uint32_t *count,unsigned w,unsigned h,float scale,float **out,
+                         BsPostStamps *post) {
   size_t keep=0;
+  *post=(BsPostStamps){.scale=scale};
   for (unsigned j=0;j<*count;j++) {
     float *p=rects+16*j;
     if (j+1<*count && p[0]==7 && p[16]==8 && p[7]>=1 && p[7]<=MaxPrograms &&
         bloodshot_shader_is_linear(p[7])) {
+      const Kernel *view=&slots[(unsigned)p[7]-1].program.kernels[View];
+      if (view->planes&PrimaryPlane) {
+        if (!post->rects) post->rects=malloc(16ull**count*sizeof(float));
+        if (!post->rects) return "cannot allocate post stamps";
+        memcpy(post->rects+16*post->count,p,32*sizeof(float));
+        post->count+=2;
+        post->reads_rays|=(view->mask&PlateBinding)!=0;
+        j++;
+        continue;
+      }
       if (!*out) *out=calloc((size_t)w*h,16);
       if (!*out) return "cannot allocate custom plate";
       const char *err=bs_custom(*out,true,NULL,w,h,scale,p);

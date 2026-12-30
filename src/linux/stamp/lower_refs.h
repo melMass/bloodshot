@@ -107,6 +107,46 @@ static inline bool bs_rewrite_ref_uses(const char *s, size_t n, const BsMap *ref
   return !out->oom || bs_err_oom(err);
 }
 
+// Lower local `[const] device (uchar4|half4) &p = out[idx];` references to `uint p`
+// indices, and later uses of `p` to reads and writes of that destination pixel.
+static inline bool bs_lower_local_refs(const char *s, size_t n, const char *out_name,
+                                       const char *out_ty, BsBuf *out, BsErr *err) {
+  size_t onl = strlen(out_name), done = 0;
+  BsMap refs = {0};
+  bool ok = false;
+  for (size_t i = 0; i < n;) {
+    if (!bs_is_word(s[i])) { i++; continue; }
+    size_t we = bs_skip_word(s, n, i), eq = we;
+    if (!bs_eq(s + i, we - i, "device")) { i = we; continue; }
+    while (eq < n && s[eq] != '=' && s[eq] != ';') eq++;
+    size_t ns = 0, ne = 0, close = 0;
+    const char *ty = NULL;
+    if (eq >= n || s[eq] != '=' || !bs_match_device_ref_param(s, i, eq, &ns, &ne, &ty)) { i = we; continue; }
+    size_t os = bs_skip_ws(s, n, eq + 1), oe = bs_skip_word(s, n, os);
+    size_t open = bs_skip_ws(s, n, oe);
+    if (oe - os != onl || memcmp(s + os, out_name, onl) || strcmp(ty, out_ty) || open >= n || s[open] != '[') {
+      bs_err_fmt(err, "local device reference requires a pixel of buffer(0)");
+      goto done;
+    }
+    if (!bs_close_delim(s, n, open, '[', ']', &close, err)) goto done;
+    size_t semi = bs_skip_ws(s, n, close + 1);
+    if (semi >= n || s[semi] != ';') {
+      bs_err_fmt(err, "local device reference requires a single destination subscript");
+      goto done;
+    }
+    if (!bs_rewrite_ref_uses(s + done, i - done, &refs, true, out, err)) goto done;
+    bs_buf_addf(out, "uint %.*s=uint(", (int)(ne - ns), s + ns);
+    if (!bs_rewrite_ref_uses(s + open + 1, close - open - 1, &refs, false, out, err)) goto done;
+    bs_buf_adds(out, ");");
+    if (!bs_map_set(&refs, s + ns, ne - ns, ty, strlen(ty))) { bs_err_oom(err); goto done; }
+    i = done = semi + 1;
+  }
+  ok = bs_rewrite_ref_uses(s + done, n - done, &refs, true, out, err);
+done:
+  bs_map_free(&refs);
+  return ok;
+}
+
 // Lower helper `device (uchar4|half4) &p` parameters to `uint p` indices into
 // `abiPixels` so reads unpack via `abiRGBA` and writes pack via `abiPack`.
 static inline bool bs_lower_helper_refs(const char *s, size_t n, size_t lb,

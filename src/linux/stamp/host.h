@@ -14,11 +14,14 @@ typedef struct {
   float scale,time,alpha,rx,ry,width,height,params[16],zoom,change[5];
 } Uniform;
 typedef struct { uint32_t w,h,offset,shape; } Plane;
+// Kernel.planes bit of texture(10), and Kernel.mask bit of the storage behind
+// it. The mask bit is absent when an entry only asks for the texture's size.
+enum { PrimaryPlane=1u<<10, PlateBinding=1u<<8 };
 typedef struct {
   Uniform u;
   uint32_t tick[4],extent[4];
-  Plane plane[10];
-  uint32_t pad[44];
+  Plane plane[11];
+  uint32_t pad[40];
 } Work;
 // Must match BmCustomUni and AbiWork in abi.hlsl.inc (padded to 512 B for 256 B offset alignment).
 _Static_assert(sizeof(Uniform)==144 && offsetof(Uniform,scale)==28 &&
@@ -28,7 +31,7 @@ _Static_assert(sizeof(Plane)==16 && offsetof(Plane,h)==4 &&
                offsetof(Plane,offset)==8 && offsetof(Plane,shape)==12, "Plane must match uint4");
 _Static_assert(offsetof(Work,u)==0 && offsetof(Work,tick)==144 &&
                offsetof(Work,extent)==160 && offsetof(Work,plane)==176 &&
-               sizeof(((Work *)0)->plane)==160 && offsetof(Work,pad)==336 &&
+               sizeof(((Work *)0)->plane)==176 && offsetof(Work,pad)==352 &&
                sizeof(Work)==512 && sizeof(Work)%256==0, "Work must match AbiWork");
 typedef struct { uint32_t w,h,count,steps; } Clock;
 typedef struct {

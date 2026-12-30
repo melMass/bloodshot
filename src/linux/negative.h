@@ -3,6 +3,7 @@
 #include "trace/world.h"
 
 #include "bloom.h"
+#include "custom.h"
 typedef struct {
   Scene scene;
   bool traced,active,stellar;
@@ -35,7 +36,7 @@ typedef struct {
 bool bs_stop(Stop *stop,Raster p,const float *g,bool stellar);
 V bs_diffraction(const Stop *s,float u,float v,const float *g);
 const char *bs_expose(Negative *film,unsigned w,unsigned h,unsigned flags,float weight,
-                      const float *backdrop);
+                      const float *backdrop,const BsPostStamps *post);
 const char *bs_develop(Negative *film,const float *grade,uint32_t seed);
 const char *bs_develop_print(Negative *film,const float *grade,uint32_t seed);
 #pragma GCC visibility pop

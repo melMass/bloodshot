@@ -435,7 +435,8 @@ const char *bs_develop_print(Negative *film,const float *g,uint32_t seed) {
   return develop_plate(film,g,true,seed);
 }
 const char *bs_expose(Negative *film,unsigned w,unsigned h,unsigned flags,float weight,
-                      const float *backdrop) {
+                      const float *backdrop,const BsPostStamps *post) {
+  if (post->count && !film->traced) return "custom shader: texture(10) requires Scene3D on the base pass";
   bool active=film->traced || backdrop;
   if (!(flags&1) && (active!=film->active ||
       (active && (film->sum.w!=w || film->sum.h!=h))))
@@ -452,7 +453,11 @@ const char *bs_expose(Negative *film,unsigned w,unsigned h,unsigned flags,float 
   }
   V4 *src=film->sample.px,*dst=film->sum.px;
   if (film->traced) {
-    const char *err=pt_render(&film->scene,w,h,backdrop,(float *)src);
+    float *rays=post->reads_rays ? malloc(2*n*sizeof(float)) : NULL;
+    if (post->reads_rays && !rays) return "cannot allocate Scene3D eye rays";
+    const char *err=pt_render_rays(&film->scene,w,h,backdrop,(float *)src,rays);
+    if (!err) err=bs_post_stamps(post,(float *)src,rays,w,h);
+    free(rays);
     if (err) return err;
   } else memcpy(src,backdrop,n*sizeof(V4));
   bool tagged=film->traced && film->scene.stellar;

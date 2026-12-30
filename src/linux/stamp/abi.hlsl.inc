@@ -6,7 +6,7 @@ struct BmCustomUni {
 };
 struct AbiWork {
     BmCustomUni stamp;
-    uint4 tick,extent,plane[10];  // width, height, word offset, (slices<<8) | levels
+    uint4 tick,extent,plane[11];  // width, height, word offset, (slices<<8) | levels
 };
 [[vk::binding(1)]] StructuredBuffer<AbiWork> abiArgs;
 #if HDR
@@ -45,7 +45,11 @@ void abiStore(uint j,uint k){uint old;InterlockedExchange(abiSum[j],k,old);}
 #else
 [[vk::binding(7)]] StructuredBuffer<uint> abiAtlas;
 #endif
+#if PRIMARY
+[[vk::binding(8)]] StructuredBuffer<float2> abiRays;
+#else
 [[vk::binding(8)]] StructuredBuffer<float4> abiPlate;
+#endif
 uint4 abiInfo(uint id){return abiArgs[0].plane[id];}
 uint abiLevels(uint id){return abiInfo(id).w&255u;}
 uint abiLayers(uint id){return abiInfo(id).w>>8u;}
@@ -67,6 +71,9 @@ float4 abiFetch(uint id,uint2 p,uint layer,uint lod){
 #if PLATE
     if(id==1) return abiPlate[p.y*abiInfo(id).x+p.x];
 #endif
+#if PRIMARY
+    if(id==10) return float4(abiRays[p.y*abiInfo(id).x+p.x],0,1);
+#endif
     uint i=abiAddress(id,p,layer,lod);
     uint x=abiAtlas[i];
     if(MAPPED) return float4((x>>uint4(0,8,16,24))&255u)/255.f;
@@ -76,7 +83,7 @@ float4 abiFetch(uint id,uint2 p,uint layer,uint lod){
     return float4(abiPair(x),abiPair(abiAtlas[i+1]));
 }
 float4 abiRead(uint id,uint2 p,uint k=0u,uint lod=0u){
-    bool arrayTex=id==3||id>=8;
+    bool arrayTex=id==3||id==8||id==9;
     return abiFetch(id,p,arrayTex?k:0,arrayTex?lod:k);
 }
 #if BAKE
@@ -117,7 +124,7 @@ float4 abiFilter(uint id,uint s,float2 uv,uint layer,uint lod){
     return lerp(lerp(x,y,f.x),lerp(z,w,f.x),f.y);
 }
 float4 abiSample(uint id,uint s,float2 uv,float z=0,float level=0){
-    bool arrayTex=id==3||id>=8;
+    bool arrayTex=id==3||id==8||id==9;
     uint layer=arrayTex?uint(z):0u;
     float m=clamp(arrayTex?level:z,0.f,float(abiLevels(id)-1u));
     if(!(s&16u)) return abiFilter(id,s,uv,layer,uint(round(m)));

@@ -3,6 +3,9 @@
 #pragma once
 #include "lower.h"
 
+// Texture slot of the Scene3D eye rays: nearest distance and mean transmittance.
+enum { BsPrimaryPlane = 10 };
+
 static inline bool bs_replace_word(BsBuf *body, const char *word, const char *rep, BsErr *err) {
   size_t wl = strlen(word);
   BsBuf out = {0};
@@ -63,6 +66,11 @@ static inline bool bs_parse_arg(const char *raw, size_t rn, BsBuf *norm,
 }
 
 static inline bool bs_parse_slot(const char *s, size_t n, bool *is_tex, unsigned *idx) {
+  if (n == 11 && !memcmp(s, "texture(10)", 11)) {
+    *is_tex = true;
+    *idx = BsPrimaryPlane;
+    return true;
+  }
   if (n == 10 && !memcmp(s, "texture(", 8) && bs_is_digit(s[8]) && s[9] == ')') {
     *is_tex = true;
     *idx = (unsigned)(s[8] - '0');

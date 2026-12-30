@@ -389,7 +389,7 @@ static const char *trace(Compute *g,TraceBuffers *b,uint64_t key,Exposure *e,
       } else e->output[offset+j]=p->total;
       if (aov_plane) {
         const Pixel *mp=out+media_plane*size+j;
-        if (media) e->media[offset+j]=(PtMedia){mp->total.xyz,mp->normal_z.xyz,mp->tint_rough.xyz};
+        if (media) e->media[offset+j]=(PtMedia){mp->total.xyz,mp->normal_z.xyz,mp->tint_rough.xyz,1e30f};
         if (matte) e->matte[offset+j]=mp->worst.xyz;
       }
       if (groups) {

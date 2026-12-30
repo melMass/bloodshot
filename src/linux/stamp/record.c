@@ -82,7 +82,7 @@ static bool run(Compute *g,Storage *args,const Program *p,enum Stage stage,Clock
     for (unsigned i=0;i<n;i++) {
       unsigned j=start+i;
       Work *w=batch+i;
-      memcpy(w->plane,r->plane,sizeof w->plane);
+      memcpy(w->plane,r->plane,sizeof r->plane);
       if (j&1) {
         w->plane[4]=r->plane[5]; w->plane[5]=r->plane[4];
       }
@@ -243,7 +243,7 @@ bool stamp_record(Compute *g,Program *p) {
   }
   for (int j=Scatter;j<=View;j++) {
     Kernel k=p->kernels[j];
-    unsigned available=2|(p->tape ? p->tape->live : 0);
+    unsigned available=2|(j==View ? PrimaryPlane : 0)|(p->tape ? p->tape->live : 0);
     if (k.planes&~available) return stamp_error("field: view requires an absent recording");
     if ((k.buffers&64) && (!p->tape || !p->tape->index.handle)) return stamp_error("field: buffer(6) needs field_index");
   }

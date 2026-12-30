@@ -383,25 +383,29 @@ uint64_t bloodshot_canvas_arm_base(uint64_t host, uint32_t w, uint32_t h,
                    ((tails & BS_CANVAS_TAIL_LENS) ? BS_CANVAS_LENS : 0u) |
                    (final ? BS_CANVAS_FINAL : 0u);
   float *backdrop = NULL;
-  const char *error = bs_backplate(staged_rects, &staged_count, w, h, scale, &backdrop);
+  BsPostStamps post = {0};
+  const char *error = bs_backplate(staged_rects, &staged_count, w, h, scale, &backdrop, &post);
   if (!error && frame.exr_handle) {
     extern bool bs_exr_plate_backdrop(uint64_t, uint64_t, float, uint32_t, uint32_t, float **, char *, size_t);
     char ep_err[256] = {0};
     if (!bs_exr_plate_backdrop(frame.exr_handle, frame.exr_picture, frame.exr_gain, w, h, &backdrop, ep_err, sizeof ep_err)) {
       free(backdrop);
+      free(post.rects);
       free(staged_rects);
       return fail(ep_err[0] ? ep_err : "EXR plate load failed");
     }
   }
   if (error) {
     free(backdrop);
+    free(post.rects);
     free(staged_rects);
     return fail(error);
   }
   const bool prev_film_active = frame.film.active;
   const bool prev_film_stellar = frame.film.stellar;
-  error = bs_expose(&frame.film, w, h, flags, frame.params.weight, backdrop);
+  error = bs_expose(&frame.film, w, h, flags, frame.params.weight, backdrop, &post);
   free(backdrop);
+  free(post.rects);
   if (error) {
     frame.film.active = prev_film_active;
     frame.film.stellar = prev_film_stellar;

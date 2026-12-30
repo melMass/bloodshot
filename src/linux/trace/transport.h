@@ -122,6 +122,7 @@ static inline void pt_lg_add(PtLightGroups *lg,unsigned group,V power) {
 }
 typedef struct {
   V volume,sky,transmittance;
+  float distance;
 } PtMedia;
 typedef struct {
   unsigned width,height,roi_x,roi_y,roi_w,roi_h,control;
@@ -135,6 +136,7 @@ typedef struct {
   const V4 *denoised_out,*shafts_out;
   Guide *guide;
   PtMedia *media;
+  V2 *rays;  // nearest eye-ray distance, mean transmittance
   V *matte;
   bool has_matte;
   PtLightGroups *groups;

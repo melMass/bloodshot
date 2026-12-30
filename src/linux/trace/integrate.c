@@ -88,6 +88,7 @@ static inline __attribute__((always_inline)) V path(
     if (!simple && !inside && haze(c)) weight*=pt_air_world(w,r.o,r.d,h.t,hash32(n.seed+n.sample*53+key));
     bool first_surf=depth==sheer_skip;
     bool hazy=w->fog0.x>0.f && first_surf;
+    if (eye && first_surf && mask==Primary) eye->distance=found(h) ? sheer_z+h.t : 1e30f;
     if (w->panes || w->mists) {
       V before=sum;
       h=pt_panes(w,h,&r,time,n,depth,spread,&mask,&weight,&sum,&pdf,fire_share,!inside,
@@ -448,9 +449,9 @@ static inline __attribute__((always_inline)) void pixels(Exposure *e,unsigned y,
     const float *bg=e->backdrop ? e->backdrop+4*pixel : NULL;
     unsigned count=budget(e,x,y);
     if (e->world->stellar && !c[BS_CAM_HISTORY_COUNT]) count=pt_limb(e,x,y,count);
-    bool split=e->glossy!=NULL,want_media=e->media!=NULL,want_matte=e->matte!=NULL,want_groups=e->groups!=NULL;
+    bool split=e->glossy!=NULL,want_media=e->media!=NULL,want_eye=want_media || e->rays,want_matte=e->matte!=NULL,want_groups=e->groups!=NULL;
     V4 total={0},gtotal={0};
-    PtMedia msum={0};
+    PtMedia msum={.distance=1e30f};
     PtLightGroups gsum;
     if (want_groups) memset(&gsum,0,sizeof gsum);
     V matte_sum=rgb(0);
@@ -472,11 +473,12 @@ static inline __attribute__((always_inline)) void pixels(Exposure *e,unsigned y,
       PtLightGroups slg;
       if (want_groups) memset(&slg,0,sizeof slg);
       V value=path(simple,e,pixel,r,l,t,n,bg,&g,count,&meter,split ? &dval : NULL,
-                   want_media ? &eye : NULL,want_groups ? &slg : NULL,&sheer_primary);
+                   want_eye ? &eye : NULL,want_groups ? &slg : NULL,&sheer_primary);
       if (want_groups)
         for (unsigned k=0;k<PtLightGroupCount;k++)
           if (finite3(slg.g[k])) gsum.g[k]+=slg.g[k];
-      if (want_media) {
+      if (want_eye) {
+        msum.distance=lo(msum.distance,eye.distance);
         if (finite3(eye.volume)) msum.volume+=eye.volume;
         if (finite3(eye.sky)) msum.sky+=eye.sky;
         if (finite3(eye.transmittance)) msum.transmittance+=eye.transmittance;
@@ -558,7 +560,11 @@ static inline __attribute__((always_inline)) void pixels(Exposure *e,unsigned y,
     e->output[pixel]=total;
     if (want_media) {
       float scale=expv/count;
-      e->media[pixel]=(PtMedia){msum.volume*scale,msum.sky*scale,clip(msum.transmittance/count)};
+      e->media[pixel]=(PtMedia){msum.volume*scale,msum.sky*scale,clip(msum.transmittance/count),msum.distance};
+    }
+    if (e->rays) {
+      V t=clip(msum.transmittance/count);
+      e->rays[pixel]=(V2){msum.distance,(t.x+t.y+t.z)/3};
     }
     if (want_matte) e->matte[pixel]=clip(matte_sum/count);
     if (want_groups) {
