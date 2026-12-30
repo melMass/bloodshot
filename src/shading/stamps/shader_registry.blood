@@ -20,7 +20,7 @@
 /// of the same format. The shutter integrates this plate separately. AgX and the lens run
 /// once per output frame, then premultiplied Stage ink and pre-comps go over it in linear light.
 ///
-/// On Metal, a base `half4` entry reading `texture2d<float, access::read> rays [[texture(10)]]`
+/// On Metal and Linux, a base `half4` entry reading `texture2d<float, access::read> rays [[texture(10)]]`
 /// runs after Scene3D, before cards, shutter integration and grading. Requires a traced scene.
 /// `rays.read(uint2(gx, gy)).rg` gives nearest primary surface distance along the ray (world
 /// units, `1e30` if all samples miss) and mean camera-to-surface volume transmittance

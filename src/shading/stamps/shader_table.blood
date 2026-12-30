@@ -4,7 +4,7 @@
 /// engine-wide numeric table in `src/gpu/shader_registry.blood`. Assigned IDs start at
 /// `SCENE_SHADER_BASE` (exact in IEEE-754 `f32`, disjoint from built-in IDs and negative field
 /// keys) and are resolved to cached native pipeline handles by `pack_shader_pass`.
-/// On macOS, `half4` shaders draw the HDR backdrop. A `half4` entry reading `texture(10)`
+/// On macOS and Linux, `half4` shaders draw the HDR backdrop. A `half4` entry reading `texture(10)`
 /// runs after `Scene3D` instead (see `CustomShaderSpec`). `uchar4` shaders composite on top.
 namespace bloodshot.gpu
 

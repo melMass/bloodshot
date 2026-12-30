@@ -21,6 +21,14 @@ render. There is no substitute image or CPU evaluation of shader text.
   and nearest filtering, repeat or clamp-to-edge. Use explicit sampler
   settings. Value math is float32 (including half intermediates); half4
   writes round to binary16. Use explicit integer casts for sign changes.
+* A linear view that takes `texture2d<float, access::read> rays [[texture(10)]]`
+  runs on the traced `Scene3D` plate, not behind it, with the plate at
+  buffer 2. `rays.read(p).rg` is the nearest primary surface distance
+  (`1e30` for none) and the mean camera-to-surface transmittance. Entries
+  that fetch texels trace on the CPU, which records them. Entries that only
+  ask for `get_width()` or `get_height()` keep the GPU tracers.
+* `device half4 &out = img[i];` names one destination pixel. Assign it
+  whole; member and compound assignment are not lowered.
 * A linear view with two `texture3d<half>` inputs at slots 0 and 1 runs
   `<entry>_density` (writes 0) and `<entry>_light` (reads 0, writes 1)
   for each shutter tap. Both use `constant BmCustomUni &` at buffer 1
