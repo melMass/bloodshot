@@ -4,6 +4,8 @@
 #include "../../../gpu/light_tree.h"
 #include <stdio.h>
 #include <stdatomic.h>
+#include <stdlib.h>
+#include <time.h>
 #ifdef _WIN32
 #include "../../../win/compat.h"
 #else
@@ -276,6 +278,20 @@ static const char *frame(Vulkan *v,const Exposure *e,size_t count,size_t read_by
   return NULL;
 }
 
+static double now_ms(void) {
+  struct timespec t;
+  timespec_get(&t,TIME_UTC);
+  return t.tv_sec*1e3+t.tv_nsec*1e-6;
+}
+
+// Paths traced by one submission. BLOODSHOT_VK_PATHS raises the bound on
+// GPUs with no watchdog; larger submissions keep a fast GPU occupied.
+static unsigned submission_paths(void) {
+  const char *text=getenv("BLOODSHOT_VK_PATHS");
+  unsigned long n=text ? strtoul(text,NULL,10) : 0;
+  return n>=65536 && n<=1ul<<30 ? (unsigned)n : 1048576;
+}
+
 static const char *expose(Vulkan *v,VkDenoise *dn,Exposure *e,uint64_t owner,unsigned bits) {
   const float *c=e->world->c;
   size_t n=(size_t)e->width*e->height;
@@ -290,6 +306,7 @@ static const char *expose(Vulkan *v,VkDenoise *dn,Exposure *e,uint64_t owner,uns
   const char *aov_dir=getenv("BLOODSHOT_AOV_DIR");
   bool has_aov=aov_dir && aov_dir[0]!='\0';
   bool keep_raw=has_aov || e->world->reveal || aov_plane || groups;
+  double start=now_ms();
   VkPipeline p=NULL;
   BS_CHECK(bs_vk_pipeline(v,bits,&p));
   bool gpu_denoise=split && vk_denoise_eligible(v,e,samples);
@@ -318,7 +335,7 @@ static const char *expose(Vulkan *v,VkDenoise *dn,Exposure *e,uint64_t owner,uns
   // Bound the work per queue submission, not just per dispatch. Fences
   // throttle only when recycling command buffers. No pixels cross the bus
   // between sample batches, and the running sums retain Sobol order.
-  unsigned paths=1048576/(depth+1);
+  unsigned paths=submission_paths()/(depth+1);
   unsigned batch=paths/e->width;
   if (!batch) batch=1;
   if (batch>8) batch=8;
@@ -328,6 +345,7 @@ static const char *expose(Vulkan *v,VkDenoise *dn,Exposure *e,uint64_t owner,uns
   if (rows>65535*8) rows=65535*8;
   if (rows>8) rows&=~7u;
   unsigned submitted=0;
+  double upload=now_ms();
   for (unsigned y=0;y<e->height;y+=rows) {
     unsigned h=rows<e->height-y ? rows : e->height-y;
     for (unsigned j=0;j<samples;j+=batch) {
@@ -354,6 +372,7 @@ static const char *expose(Vulkan *v,VkDenoise *dn,Exposure *e,uint64_t owner,uns
     }
   }
   BS_VK(v->fn.WaitForFences(v->device,1,&v->fences[(v->submitted-1)%Ring],1,UINT64_MAX));
+  double traced=now_ms();
   size_t readback_bytes=0;
   if (need_host_raw) {
     readback_bytes+=raw_bytes;
@@ -403,8 +422,9 @@ static const char *expose(Vulkan *v,VkDenoise *dn,Exposure *e,uint64_t owner,uns
   if (split && e->glossy && !e->denoised) e->has_glossy=true;
   if (getenv("BLOODSHOT_GPU_INFO")) {
     const char *dn_mode=gpu_denoise ? "gpu" : (split ? "cpu" : "off");
-    fprintf(stderr,"trace: vulkan %ux%u, %u spp, %u dispatches, %u BLAS built, variant=%u, denoise=%s, readback=%zu B\n",
-            e->width,e->height,samples,submitted,built,bits,dn_mode,readback_bytes);
+    fprintf(stderr,"trace: vulkan %ux%u, %u spp, %u dispatches, %u BLAS built, variant=%u, denoise=%s, readback=%zu B, setup %.1f trace %.1f read %.1f ms\n",
+            e->width,e->height,samples,submitted,built,bits,dn_mode,readback_bytes,
+            upload-start,traced-upload,now_ms()-traced);
   }
   return NULL;
 }
@@ -447,6 +467,12 @@ static void collect(void) {
 }
 #else
 static void drop(void *p) { dispose(p); }
+// Thread keys are not destroyed on exit(). Closing the device waits for the
+// driver's background pipeline compiler before its own exit handlers unload it.
+static void close_at_exit(void) {
+  Thread *t=pthread_getspecific(key);
+  if (t) { pthread_setspecific(key,NULL); dispose(t); }
+}
 #endif
 static void initialize(void) { ready=pthread_key_create(&key,drop)==0; }
 
@@ -472,6 +498,11 @@ const char *pt_vulkan(Scene *s,Exposure *e,bool force) {
       t->unavailable[force]=error;
       return error;
     }
+#ifndef _WIN32
+    // Registered after the driver loads so it runs before the driver's handlers.
+    static atomic_flag registered=ATOMIC_FLAG_INIT;
+    if (!atomic_flag_test_and_set(&registered)) atexit(close_at_exit);
+#endif
   }
   if (v->software && !force) return "software adapter";
   BS_CHECK(capacity(v,e,bits));
