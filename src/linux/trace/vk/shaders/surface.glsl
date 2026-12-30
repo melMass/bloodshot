@@ -65,6 +65,7 @@ float fiberExit(Surface s,uint id,Ray r,float end,uint mask) {
     if (h.id!=id) return 0.;
     uvec3 ix=corners(h.id,h.tri);
     Object m=objects[h.id];
+    repose(m,h);
     mat3 tr=mat3(m.x.xyz,m.y.xyz,m.z.xyz);
     vec3 tg=unit(cross(tr*(vertices[ix.y].a.xyz-vertices[ix.x].a.xyz),
                        tr*(vertices[ix.z].a.xyz-vertices[ix.x].a.xyz)));
@@ -73,6 +74,7 @@ float fiberExit(Surface s,uint id,Ray r,float end,uint mask) {
 }
 Surface surfaceAt(Hit h,Ray r,float width,mat3 frame,bool raster,bool allowPom) {
     Object m=objects[h.id];
+    repose(m,h);
     uvec3 ix=corners(h.id,h.tri);
     Vertex a=vertices[ix.x],b=vertices[ix.y],c=vertices[ix.z];
     mat3 tr=mat3(m.x.xyz,m.y.xyz,m.z.xyz);
@@ -220,7 +222,8 @@ Surface surfaceAt(Hit h,Ray r,float width,mat3 frame,bool raster,bool allowPom) 
         } else s.coatRough=sqrt(saturate(sq(s.coatRough)+coatVar));
     }
     if (hasDetail)
-        applyDetail(s,m,lp,stHit,u,v,ab,ac,r.d,width,frame,f,painted,dom,baseCoatRough,wetTex,bump);
+        applyDetail(s,m,lp,stHit,u,v,ab,ac,r.d,width,frame,f,painted,dom,baseCoatRough,wetTex,
+                    m.closeOffset.xyz-objects[h.id].offset.xyz,bump);
     if ((hasMaps || hasDetail) && dot(bump,bump)>0.) {
         vec3 tilted=unit(n+bump);
         if (dot(tilted,r.d)<-1.e-5) s.axes=tangent(tilted,f[0],f[1]);

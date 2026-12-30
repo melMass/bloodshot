@@ -196,10 +196,10 @@ static const char *trace(Compute *g,TraceBuffers *b,uint64_t key,Exposure *e,
   err=pt_volume(g,b,w,&packet,&extra);
   if (err) return err;
   // Keep Pixel at 96 bytes: store the optional glossy lobe plane right after
-  // the diffuse strip, and the optional eye-media/matte AOV plane right after
-  // that (matte coverage lives in the unused worst.xyz of the same plane).
+  // the diffuse strip, and the optional eye-media/matte plane (AOVs, texture(10) rays) right
+  // after that (matte coverage lives in the unused worst.xyz of the same plane).
   bool split=c[BS_CAM_DENOISE_PASSES]!=0;
-  bool media=e->media!=NULL;
+  bool media=e->media || e->rays;
   bool matte=e->matte!=NULL;
   bool groups=e->groups!=NULL;
   bool aov_plane=media || matte;
@@ -389,7 +389,9 @@ static const char *trace(Compute *g,TraceBuffers *b,uint64_t key,Exposure *e,
       } else e->output[offset+j]=p->total;
       if (aov_plane) {
         const Pixel *mp=out+media_plane*size+j;
-        if (media) e->media[offset+j]=(PtMedia){mp->total.xyz,mp->normal_z.xyz,mp->tint_rough.xyz,1e30f};
+        V t=mp->tint_rough.xyz;
+        if (e->media) e->media[offset+j]=(PtMedia){mp->total.xyz,mp->normal_z.xyz,t,mp->total.w};
+        if (e->rays) e->rays[offset+j]=(V2){mp->total.w,(t.x+t.y+t.z)/3};
         if (matte) e->matte[offset+j]=mp->worst.xyz;
       }
       if (groups) {

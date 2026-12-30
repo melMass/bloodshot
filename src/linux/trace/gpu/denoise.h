@@ -103,6 +103,9 @@ static bool pt_denoise_eligible(const Exposure *e, unsigned count,
   unsigned passes = (unsigned)c[BS_CAM_DENOISE_PASSES];
   if (!passes || passes > 6u || !count || !e->glossy || e->budget || c[BS_CAM_HISTORY_COUNT])
     return false;
+#ifndef _WIN32
+  if (pt_oidn_requested()) return false;
+#endif
   if (!e->width || !e->height || e->width > 65535u * 8u || e->height > 65535u * 8u)
     return false;
   uint64_t cap = BS_STORAGE_LIMIT;

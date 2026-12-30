@@ -2,7 +2,7 @@
 // device across dispatches; no float atomics or cross-workgroup reductions.
 struct Sample {
     light:vec3f, diff:vec3f, id:u32, normalZ:vec4f, tintRough:vec4f, second:f32, meter:f32,
-    vol:vec3f, sky:vec3f, trans:vec3f,
+    vol:vec3f, sky:vec3f, trans:vec3f, reach:f32,
 }
 fn finiteVec(v:vec3f)->vec3f {
     return select(vec3f(0),v,all((bitcast<vec3u>(v)&vec3u(0x7fffffffu))<vec3u(0x7f800000u)));
@@ -27,7 +27,7 @@ fn filterGlossyAlpha(prev:f32,lobeAlpha:f32,fg:f32)->f32 {
 fn path(lens0:Lens,p:vec2u,n0:Net,time:f32,count:u32)->Sample {
     if(hasAlpha) {covKey=hash32(n0.seed+n0.sample*0x85ebca6bu);}
     var n=n0;
-    var sample=Sample(vec3f(0),vec3f(0),none,vec4f(0,0,0,60000),vec4f(1,1,1,-1),0.,0.,vec3f(0),vec3f(0),vec3f(0));
+    var sample=Sample(vec3f(0),vec3f(0),none,vec4f(0,0,0,60000),vec4f(1,1,1,-1),0.,0.,vec3f(0),vec3f(0),vec3f(0),far);
     let split=cam.quality.z>0.;
     var diffPart=vec3f(0);
     var sumAfter0=vec3f(0);
@@ -102,6 +102,7 @@ fn path(lens0:Lens,p:vec2u,n0:Net,time:f32,count:u32)->Sample {
         }
         let firstSurf=select(depth==0u,depth==sheerSkip,hasMedium || hasMatExt);
         let hazy=hasLocal && cam.fog0.x>0. && firstSurf;
+        if(hasMedia && firstSurf && mask==1u) {sample.reach=select(far,sheerZ+hit.t,hit.id!=none);}
         if((hasLocal && cam.mists!=0u) ||
            (hasPane && cam.panes!=0u && hit.id!=none && objects[hit.id].finish.w==-4.)) {
             let tail=panes(Segment(r,hit,mask,weight,sample.light,pdf,vec3f(0)),time,n,depth,spread,fireShare,inside==none,select(fogDist,sheerZ,hazy),fogOp);

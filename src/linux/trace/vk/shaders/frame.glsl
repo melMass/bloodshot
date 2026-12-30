@@ -30,6 +30,7 @@ layout(constant_id=27) const bool hasFogAirExt=false;
 layout(constant_id=28) const bool hasGroups=false;
 layout(constant_id=29) const bool hasStellar=false;
 layout(constant_id=30) const bool hasFiber=false;
+layout(constant_id=31) const bool hasMotion=false; // moving instances
 
 struct Object {
     vec4 x,y,z,offset,base,emit,medium,finish,optic,detail,maps,pbr,coat,film;
@@ -71,6 +72,10 @@ layout(std430,binding=6) buffer OutputPixels { Pixel pixels[]; };
 layout(std430,binding=7) readonly buffer Backdrop { vec4 aux[]; };
 layout(binding=8) uniform accelerationStructureEXT scene;
 layout(binding=9) uniform sampler2D atlas;
+// Ray queries take no time, so moving instances get one top level per shutter
+// slice. scenes[0].x counts them; the rest are their device addresses.
+layout(std430,binding=10) readonly buffer Slices { uvec2 scenes[]; } slices;
+layout(std430,binding=11) buffer EyeRays { vec2 eyeRays[]; }; // nearest distance, transmittance
 layout(push_constant) uniform Tile { uint origin,rows,first,end; } tile;
 
 const uint none=0xffffffffu,paneImage=0xfffffffdu;
@@ -86,7 +91,7 @@ void lgAdd(uint group,vec3 power) {
 const float pi=3.141592653589793,tau=2.*pi,far=1.e30,ribbonRadius=1.e-30;
 float copySign1(float x) { return (floatBitsToUint(x)&0x80000000u)!=0u ? -1. : 1.; }
 struct Ray { vec3 o,d; };
-struct Hit { float t; vec2 uv; uint id,tri; };
+struct Hit { float t; vec2 uv; uint id,tri; mat4x3 pose; }; // pose only with hasMotion
 struct Net { uint seed,index; };
 struct Surface {
     mat3 axes,coatAxes;
@@ -166,6 +171,18 @@ Lens lensAt(float time) {
         }
     }
     return Lens(p.xyz,mat3(r,cross(r,f),f),p.w,q.w,mix(cam.sky.w,cam.shutter.x,t));
+}
+// Selects the top level traced by every ray of the current sample and returns
+// the time of that slice, so an object tracked by the camera stays sharp.
+uvec2 sliceScene;
+float sliceTime=0.;
+float openShutter(float time) {
+    if (!hasMotion) return time;
+    uint n=slices.scenes[0].x;
+    uint k=min(uint(time*float(n)),n-1u);
+    sliceScene=slices.scenes[1u+k];
+    sliceTime=(float(k)+.5)/float(n);
+    return sliceTime;
 }
 vec3 pinhole(Lens l,vec2 p) {
     vec2 uv=(p*2.-vec2(cam.size))*vec2(1,-1)*l.slope/float(cam.size.y);

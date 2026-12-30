@@ -2,6 +2,15 @@
 // instances stay on the fixed-function path. Only cutouts and a point
 // light with an explicitly excluded housing need candidate inspection.
 uint coverageSeed;
+Hit missAt(float t) { return Hit(t,vec2(0),none,none,mat4x3(0)); }
+// Replaces the open pose of a moving instance with the pose the ray met.
+void repose(inout Object m,Hit h) {
+    if (!hasMotion || m.closeOffset.w==0.) return;
+    vec3 a=h.pose[0],b=h.pose[1],c=h.pose[2],k=cross(b,c);
+    float inv=1./dot(a,k);
+    m.x.xyz=a; m.y.xyz=b; m.z.xyz=c; m.offset.xyz=h.pose[3];
+    m.nx.xyz=k*inv; m.ny.xyz=cross(c,a)*inv; m.nz.xyz=cross(a,b)*inv;
+}
 uvec3 corners(uint id,uint tri) {
     uint i=objects[id].mesh+3u*tri;
     return objects[id].span+uvec3(indices[i],indices[i+1u],indices[i+2u]);
@@ -42,17 +51,20 @@ bool covered(uint id,uint tri,vec2 q,Ray r) {
 // Verify against the plane of the two shortest edges anchored at their shared
 // vertex (mirrors tri_hit_behind in pathtrace_surface_facet.metal.inc) without
 // inflating the ray-origin offset.
-bool triHitBehind(uint id,uint tri,Ray r) {
-    uvec3 ix=corners(id,tri);
+bool triHitBehind(Hit h,Ray r) {
+    uint id=h.id;
+    uvec3 ix=corners(id,h.tri);
     vec3 p0=vertices[ix.x].a.xyz,p1=vertices[ix.y].a.xyz,p2=vertices[ix.z].a.xyz;
     mat3 tr=mat3(objects[id].x.xyz,objects[id].y.xyz,objects[id].z.xyz);
+    vec3 at=objects[id].offset.xyz;
+    if (hasMotion && objects[id].closeOffset.w!=0.) { tr=mat3(h.pose[0],h.pose[1],h.pose[2]); at=h.pose[3]; }
     vec3 e0=tr*(p1-p0),e1=tr*(p2-p1),e2=tr*(p0-p2);
     float l0=dot(e0,e0),l1=dot(e1,e1),l2=dot(e2,e2);
     vec3 ng,ap;
     if (l0>=l1 && l0>=l2) { ng=cross(e1,e2); ap=p2; }
     else if (l1>=l2) { ng=cross(e2,e0); ap=p0; }
     else { ng=cross(e0,e1); ap=p1; }
-    vec3 rel=tr*ap+(objects[id].offset.xyz-r.o);
+    vec3 rel=tr*ap+(at-r.o);
     float dn=dot(r.d,ng),num=dot(rel,ng);
     if (!(abs(dn)>=1.e-30 && abs(dn)<1.e30 && abs(num)<1.e30)) return false;
     return num==0. || (num<0.)!=(dn<0.);
@@ -64,7 +76,8 @@ Hit traceRayOnce(Ray r,uint mask,float start,float end,uint skip,bool anyHit,ino
     rayQueryEXT query;
     uint flags=anyHit ? gl_RayFlagsTerminateOnFirstHitEXT : 0u;
     if (skip!=0u) flags|=gl_RayFlagsNoOpaqueEXT;
-    rayQueryInitializeEXT(query,scene,flags,mask,r.o,start,r.d,end);
+    if (hasMotion) rayQueryInitializeEXT(query,accelerationStructureEXT(sliceScene),flags,mask,r.o,start,r.d,end);
+    else rayQueryInitializeEXT(query,scene,flags,mask,r.o,start,r.d,end);
     while (rayQueryProceedEXT(query)) {
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(query,false);
         if (!covered(id,rayQueryGetIntersectionPrimitiveIndexEXT(query,false),
@@ -76,25 +89,26 @@ Hit traceRayOnce(Ray r,uint mask,float start,float end,uint skip,bool anyHit,ino
         rayQueryConfirmIntersectionEXT(query);
     }
     if (rayQueryGetIntersectionTypeEXT(query,true)==gl_RayQueryCommittedIntersectionNoneEXT)
-        return Hit(end,vec2(0),none,none);
+        return missAt(end);
     return Hit(rayQueryGetIntersectionTEXT(query,true),rayQueryGetIntersectionBarycentricsEXT(query,true),
-               rayQueryGetIntersectionInstanceCustomIndexEXT(query,true),rayQueryGetIntersectionPrimitiveIndexEXT(query,true));
+               rayQueryGetIntersectionInstanceCustomIndexEXT(query,true),rayQueryGetIntersectionPrimitiveIndexEXT(query,true),
+               hasMotion ? rayQueryGetIntersectionObjectToWorldEXT(query,true) : mat4x3(0));
 }
 Hit traceRaySkipped(Ray r,uint mask,float start,float end,uint skip,bool anyHit,inout bool skipped) {
     float tmin=max(start,1.e-30);
-    if (!(end>tmin)) return Hit(end,vec2(0),none,none);
+    if (!(end>tmin)) return missAt(end);
     bool fast=anyHit;
-    Hit h=Hit(end,vec2(0),none,none);
+    Hit h=missAt(end);
     // Single rayQueryEXT site keeps SPIR-V and driver JIT compile time small.
     for (uint k=0u;k<9u;k++) {
         h=traceRayOnce(r,mask,tmin,end,skip,fast,skipped);
-        if (h.id==none || !triHitBehind(h.id,h.tri,r)) return h;
+        if (h.id==none || !triHitBehind(h,r)) return h;
         // When an any-hit query returns a behind-origin triangle, re-query
         // closest-hit from the original start so a nearer real occluder is kept.
         if (fast) { fast=false; continue; }
-        if (!(h.t<end)) return Hit(end,vec2(0),none,none);
+        if (!(h.t<end)) return missAt(end);
         tmin=nextRayT(h.t);
-        if (!(end>tmin)) return Hit(end,vec2(0),none,none);
+        if (!(end>tmin)) return missAt(end);
     }
     return h;
 }
@@ -175,6 +189,7 @@ vec4 visibilityFrom(Ray r,float start,float dist,uint skip,uint starId,out float
             return vec4(trans*lastStretch(media,segStart,h.t),skipped ? 1. : 0.);
         }
         Object m=objects[h.id];
+        repose(m,h);
         if (hasPane && m.finish.w==-6.) {
             float ci=saturate(abs(dot(r.d,unit(cross(m.x.xyz,m.y.xyz)))));
             trans*=sqrt(panePlate(h.id,m,ci));

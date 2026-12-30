@@ -59,6 +59,9 @@ static void vk_denoise_free(Vulkan *v, VkDenoise *dn) {
 static bool vk_denoise_eligible(const Vulkan *v, const Exposure *e, unsigned samples) {
   const float *c = e->world->c;
   if (!(c[BS_CAM_DENOISE_PASSES] > 0.f)) return false;
+#ifndef _WIN32
+  if (pt_oidn_requested()) return false;
+#endif
   unsigned passes = (unsigned)c[BS_CAM_DENOISE_PASSES];
   if (!passes || passes > 6u || !samples || !e->glossy || e->budget ||
       c[BS_CAM_HISTORY_COUNT] || e->cropped)

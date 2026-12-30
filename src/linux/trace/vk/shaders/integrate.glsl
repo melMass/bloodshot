@@ -91,7 +91,7 @@ vec3 printNegative(vec3 ink) {
     vec3 k=min(vec3(3.86),(.5*16.5)*(a+b)-12.47393);
     return max(vec3(0),outset*exp2(k));
 }
-struct Result { vec3 light,diff,vol,sky,trans; uint id; vec4 normalZ,tintRough; float second,meter; };
+struct Result { vec3 light,diff,vol,sky,trans; uint id; vec4 normalZ,tintRough; float second,meter; vec2 eye; };
 struct Path {
     Ray ray;
     uint mask,inside;
@@ -109,7 +109,7 @@ bool autoClearShadow() {
 
 Result integrate(Lens lens,float time,vec2 pos,uint pixel,Net n0,uint sampleCount) {
     Net n=n0;
-    Result result=Result(vec3(0),vec3(0),vec3(0),vec3(0),vec3(0),none,vec4(0,0,0,60000),vec4(1,1,1,-1),0.,0.);
+    Result result=Result(vec3(0),vec3(0),vec3(0),vec3(0),vec3(0),none,vec4(0,0,0,60000),vec4(1,1,1,-1),0.,0.,vec2(far,0));
     bool split=cam.quality.z>0.;
     vec3 diffPart=vec3(0),sumAfter0=vec3(0);
     float baseSpread=2.*lens.slope/float(cam.size.y);
@@ -149,6 +149,7 @@ Result integrate(Lens lens,float time,vec2 pos,uint pixel,Net n0,uint sampleCoun
             }
             if (hasAir && p.inside==none)
                 p.weight*=airAttenuationWorld(r.o,r.d,hit.t,hash32(n.seed+n.index*53u+key));
+            if (depth==0u && p.mask==1u && hit.id!=none) result.eye.x=hit.t;
             if (hasPane && cam.panes!=0u) {
                 vec3 before=result.light;
                 hit=walkPanes(hit,r,time,n,depth,p.spread,p.mask,p.weight,result.light,pdf,
@@ -162,7 +163,10 @@ Result integrate(Lens lens,float time,vec2 pos,uint pixel,Net n0,uint sampleCoun
             }
             if (hasPane && depth==0u && p.mask==4u) { result.id=paneImage; p.lastGloss=vec3(1); }
             if (hasGlass && p.mask!=1u) guideChain=false;
-            if (hasMedia && depth==0u && p.mask==1u) result.trans=p.weight;
+            if (depth==0u && p.mask==1u) {
+                result.eye.y=dot(p.weight,vec3(1./3.));
+                if (hasMedia) result.trans=p.weight;
+            }
             if (hit.id==none) {
                 if (hasFog && hasFogAirExt) {
                     vec4 fm=fogMiss(r,depth==0u,terminal,fogPath,p.inside!=none,walked,opacity);
@@ -171,9 +175,12 @@ Result integrate(Lens lens,float time,vec2 pos,uint pixel,Net n0,uint sampleCoun
                         result.light+=add;
                         if (hasGroups) lgAdd(0u,add);
                         p.weight*=1.-fm.w;
-                        if (hasMedia && depth==0u && p.mask==1u) {
-                            result.vol+=add;
-                            result.trans*=1.-fm.w;
+                        if (depth==0u && p.mask==1u) {
+                            result.eye.y*=1.-fm.w;
+                            if (hasMedia) {
+                                result.vol+=add;
+                                result.trans*=1.-fm.w;
+                            }
                         }
                     }
                 }
@@ -214,9 +221,12 @@ Result integrate(Lens lens,float time,vec2 pos,uint pixel,Net n0,uint sampleCoun
                     if (hasGroups) lgAdd(0u,add);
                     p.weight*=1.-haze.w;
                     opacity=min(cam.fog1.w,opacity+(1.-opacity)*haze.w);
-                    if (hasMedia && depth==0u && p.mask==1u) {
-                        result.vol+=add;
-                        result.trans*=1.-haze.w;
+                    if (depth==0u && p.mask==1u) {
+                        result.eye.y*=1.-haze.w;
+                        if (hasMedia) {
+                            result.vol+=add;
+                            result.trans*=1.-haze.w;
+                        }
                     }
                 }
                 walked+=hit.t;
@@ -290,7 +300,10 @@ Result integrate(Lens lens,float time,vec2 pos,uint pixel,Net n0,uint sampleCoun
                     if (depth==0u) mis*=m.base.x;
                     float ct=coronalT(m,r,hit.t,hash32(n.seed+n.index*53u+key)+4u);
                     mis*=ct;
-                    if (hasMedia && depth==0u && p.mask==1u) result.trans*=ct;
+                    if (depth==0u && p.mask==1u) {
+                        result.eye.y*=ct;
+                        if (hasMedia) result.trans*=ct;
+                    }
                 }
                 vec3 flux=emitted(hit.id,r.o+r.d*hit.t,-r.d);
                 float ss=lampSpecScale(m),ds=lampDiffScale(m);

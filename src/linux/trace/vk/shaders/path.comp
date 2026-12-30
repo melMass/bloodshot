@@ -56,7 +56,7 @@ uint budget(Lens lens0,vec2 p) {
     if (hasGlass) {
         for (uint k=0u;k<cam.pilots;k++) {
             float t=cam.pilots==1u ? .5 : .125+float(k)*.75;
-            Lens l=hasCamMotion ? lensAt(t) : lens0;
+            Lens l=hasCamMotion || hasMotion ? lensAt(openShutter(t)) : lens0;
             Ray r=Ray(l.eye,unit(pinhole(l,p+.5)));
             Hit h=traceRay(r,1u,0.,far,0u,false);
             if (h.id!=none && objects[h.id].medium.w>1.) return spp;
@@ -76,11 +76,13 @@ void main() {
     uint i=p.y*cam.size.x+p.x;
     uint plane=cam.size.x*cam.size.y;
     bool split=cam.quality.z>0.,wantGuide=(cam.mode&0x80000000u)!=0u,starMeter=hasStellar && !split;
+    bool hasRays=(cam.mode&0x40000000u)!=0u;
     uint moff=split ? 2u*plane : plane;
     uint goff=moff+((hasMedia || hasMatte) ? plane : 0u);
     bool canSkip=hasPane || hasGlass;
     uint seed=hash32(i+uint(cam.history.x)*0x9e3779b9u);
     Lens lens0=lensAt(0.);
+    vec2 eye=vec2(far,0);
     Pixel px;
     Pixel gpx=Pixel(vec4(0),vec4(0),vec4(0),none,0u,0.,0.,vec4(0),vec4(0));
     Pixel mpx=Pixel(vec4(0),vec4(0),vec4(0),none,0u,0.,0.,vec4(0),vec4(0));
@@ -96,6 +98,7 @@ void main() {
         if (split) gpx=pixels[i+plane];
         if (hasMedia || hasMatte) mpx=pixels[i+moff];
         if (hasGroups) unpackGroups(pixels[i+goff],gsum);
+        if (hasRays) eye=eyeRays[i];
     }
     // BS_CAM_SPP <= 1024 (11 bits). Between submissions tile.end < cam.count,
     // so secondCount and guideCount are each <= 1023 (10 bits each).
@@ -107,13 +110,14 @@ void main() {
         Net n=Net(seed,j);
         Lens l=lens0;
         float time=0.;
-        if (hasCamMotion && cam.closeEye.w!=0.) {
-            time=draw(n,(cam.sky.w!=0. || cam.shutter.x!=0.) ? 4u : 2u);
+        if (hasMotion || (hasCamMotion && cam.closeEye.w!=0.)) {
+            time=openShutter(draw(n,(cam.sky.w!=0. || cam.shutter.x!=0.) ? 4u : 2u));
             l=lensAt(time);
         }
         if (hasGroups) for (uint k=0u;k<8u;k++) sampleGroups[k]=vec3(0);
         Result s=integrate(l,time,vec2(p),i,n,px.samples);
         if (hasGroups) for (uint k=0u;k<8u;k++) gsum[k]+=finiteVec(sampleGroups[k]);
+        if (hasRays) eye=vec2(min(eye.x,s.eye.x),eye.y+s.eye.y);
         bool skipGuide=canSkip && s.id==paneImage;
         if (j==0u || (canSkip && px.id==paneImage)) {
             px.normalZ=s.normalZ;
@@ -187,6 +191,7 @@ void main() {
         }
         if (px.id==none-1u) px.tintRough.xyz=vec3(1);
         float count=float(px.samples),denom=max(1.,count-1.);
+        eye.y/=count;
         vec4 v=exactMean(px.total,count);
         if (starMeter) px.total=cam.quality.w*v;
         else {
@@ -211,6 +216,7 @@ void main() {
         }
     } else px.samples|=(secondCount<<11)|(guideCount<<21);
     pixels[i]=px;
+    if (hasRays) eyeRays[i]=eye;
     if (split) pixels[i+plane]=gpx;
     if (hasMedia || hasMatte) pixels[i+moff]=mpx;
     if (hasGroups) pixels[i+goff]=packGroups(gsum);

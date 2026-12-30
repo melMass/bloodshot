@@ -142,7 +142,7 @@ Hit walkPanes(Hit h,inout Ray r,float time,Net n,uint depth,float pitch,
             weight*=airAttenuationWorld(r.o,r.d,h.t,hash32(n.seed+k+n.index*53u));
     }
     if (h.id!=none) {
-        if (objects[h.id].finish.w==-4.) { weight=vec3(0); return Hit(far,vec2(0),none,none); }
+        if (objects[h.id].finish.w==-4.) { weight=vec3(0); return missAt(far); }
         r.o-=walked*r.d;
         h.t+=walked;
     }

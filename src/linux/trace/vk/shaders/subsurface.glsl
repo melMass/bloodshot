@@ -29,6 +29,7 @@ bool skinReceiver(uint id,vec3 start,vec3 axis,float reach,float width,float sid
     Hit h=traceRay(Ray(start,dir),2u,0.,reach,0u,false);
     if (h.id!=id) return false;
     Object m=objects[id];
+    repose(m,h);
     uvec3 ix=corners(id,h.tri);
     Vertex a=vertices[ix.x],b=vertices[ix.y],c=vertices[ix.z];
     mat3 tr=mat3(m.x.xyz,m.y.xyz,m.z.xyz);
@@ -76,7 +77,7 @@ Hit rwSameInstanceHit(uint id,vec3 origin,vec3 dir,float tMax) {
         tMin=max(tMin,adv);
         if (tMin>tMax) break;
     }
-    return Hit(tMax,vec2(0),none,none);
+    return missAt(tMax);
 }
 SkinPoint tissueRandomWalk(uint id,Surface s,vec3 d,float g,float width,vec3 u,out vec3 gain) {
     Object m=objects[id];
@@ -119,6 +120,7 @@ SkinPoint tissueRandomWalk(uint id,Surface s,vec3 d,float g,float width,vec3 u,o
             gain=clamp(throughput,vec3(0),vec3(64.));
             uvec3 ix=corners(id,h.tri);
             Vertex a=vertices[ix.x],b=vertices[ix.y],c=vertices[ix.z];
+            repose(m,h);
             mat3 xf=mat3(m.x.xyz,m.y.xyz,m.z.xyz);
             vec3 ab=xf*(b.a.xyz-a.a.xyz),ac=xf*(c.a.xyz-a.a.xyz);
             vec3 tg=unit(cross(ab,ac));

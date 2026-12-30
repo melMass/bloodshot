@@ -81,8 +81,8 @@ static const char *choose(Vulkan *v,VkPhysicalDevice gpu,bool force,unsigned *in
   if (!hardware && !force) return "software or non-hardware adapter";
   if (p->apiVersion<VK_API_VERSION_1_2 || !supported(v,gpu))
     return "requires Vulkan 1.2, KHR acceleration structures, ray query, device addresses and deferred host operations";
-  if (p->limits.maxPerStageDescriptorStorageBuffers<8 || p->limits.maxDescriptorSetStorageBuffers<8)
-    return "Vulkan device needs eight compute storage descriptors";
+  if (p->limits.maxPerStageDescriptorStorageBuffers<10 || p->limits.maxDescriptorSetStorageBuffers<10)
+    return "Vulkan device needs ten compute storage descriptors";
   VkFormatProperties format;
   v->fn.GetPhysicalDeviceFormatProperties(gpu,VK_FORMAT_R32G32B32_SFLOAT,&format);
   if (!(format.bufferFeatures&VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR))
@@ -200,6 +200,8 @@ void bs_vk_close(Vulkan *v) {
       bs_vk_free(v,&v->pixels);
       bs_vk_free(v,&v->read);
       bs_vk_free(v,&v->aux);
+      bs_vk_free(v,&v->rays);
+      bs_vk_free(v,&v->raysRead);
     }
     v->fn.DestroyDevice(v->device,NULL);
   }

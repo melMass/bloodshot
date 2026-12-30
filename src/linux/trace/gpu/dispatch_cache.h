@@ -172,7 +172,7 @@ static uint64_t capability(const Exposure *e) {
   if (!(key&MapsOn)) key&=~(TriOn|SpecAaOn);
   // Keep DispersionOn exact even for Generic: it disables autoClearShadow().
   if (e->control&Generic) key|=(Paged-1ull)&~(uint64_t)DispersionOn;
-  if (e->media) key|=MediaOn;
+  if (e->media || e->rays) key|=MediaOn;
   if (e->matte) key|=MatteOn;
   if (e->groups) key|=GroupsOn;
   if (w->spheres) key|=SpheresOn;

@@ -44,7 +44,8 @@ enum { Ring=8, Variants=8, BS_MAP_PLANES=16,
        CamMotionOn=65536, ScatterOn=131072, MistOn=262144,
        PrioOn=524288, AirOn=1048576, SkinOn=2097152, PaneOn=4194304, DetailOn=8388608,
        MatteOn=16777216, MediaOn=33554432, RockOn=67108864, FogAirExtOn=134217728,
-       GroupsOn=268435456, StellarOn=536870912, FiberOn=1073741824, Specializations=31 };
+       GroupsOn=268435456, StellarOn=536870912, FiberOn=1073741824, MotionOn=2147483648,
+       Specializations=32, SliceLimit=64 };
 typedef struct {
   VkBuffer handle;
   VkDeviceMemory memory;
@@ -63,10 +64,10 @@ typedef struct {
 } Bottom;
 typedef struct {
   uint64_t owner,version;
-  Buffer vertices,indices,vertexCopy,indexCopy,instances,scratch;
+  Buffer vertices,indices,vertexCopy,indexCopy,instances,scratch,slices;
   Bottom *meshes;
   unsigned count;
-  Accel top;
+  Accel tops[SliceLimit]; // one per shutter slice, or only the first
 } Geometry;
 typedef struct {
   uint64_t owner,version,sky_stamp;
@@ -110,7 +111,7 @@ typedef struct {
   uint64_t tick;
   Geometry geo;
   Atlas atlas;
-  Buffer camera,draws,frame,lookup,tables,aux,pixels,read;
+  Buffer camera,draws,frame,lookup,tables,aux,pixels,read,rays,raysRead;
 } Vulkan;
 
 #define BS_CHECK(expr) do { const char *failure_=(expr); if (failure_) return failure_; } while (0)
@@ -141,6 +142,15 @@ const char *bs_vk_allocate(Vulkan *v,VkMemoryRequirements req,bool host,bool add
 const char *bs_vk_buffer(Vulkan *v,Buffer *b,size_t bytes,uint32_t usage,bool host);
 void bs_vk_release(Vulkan *v,VkDeviceMemory memory);
 void bs_vk_free(Vulkan *v,Buffer *b);
+static inline bool same_v3(V a,V b) { return a.x==b.x && a.y==b.y && a.z==b.z; }
+static inline bool static_regolith(const Object *o) {
+  // Scene3D.regolith always writes close_origin.w == 1 even when open == close.
+  return o->m.finish.w==BS_DRAW_REGOLITH && o->m.close_origin.w==1.f &&
+         same_v3(o->open.b.x,o->close.b.x) && same_v3(o->open.b.y,o->close.b.y) &&
+         same_v3(o->open.b.z,o->close.b.z) && same_v3(o->open.o,o->close.o);
+}
+static inline bool bs_vk_moves(const Object *o) { return o->moves && !static_regolith(o); }
+unsigned bs_vk_slices(const World *w);
 const char *bs_vk_geometry(Vulkan *v,const World *w,uint64_t owner,unsigned *built);
 void bs_vk_free_geometry(Vulkan *v);
 const char *bs_vk_atlas(Vulkan *v,const World *w,uint64_t owner);

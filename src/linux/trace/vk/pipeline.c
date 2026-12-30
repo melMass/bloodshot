@@ -6,7 +6,7 @@ static const uint32_t code[]={
 #include "path.spv.inc"
 };
 
-enum { Buffers=8, Rays=8, Textures=9, Bindings=10 };
+enum { Buffers=8, Rays=8, Textures=9, Slices=10, EyeRays=11, Bindings=12 };
 
 static const char *initialize(Vulkan *v) {
   VkDescriptorSetLayoutBinding bindings[Bindings]={0};
@@ -21,7 +21,7 @@ static const char *initialize(Vulkan *v) {
   VkDescriptorSetLayout bindingsLayout=NULL;
   BS_VK(v->fn.CreateDescriptorSetLayout(v->device,&set,NULL,&bindingsLayout));
   v->bindings=bindingsLayout;
-  VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,Buffers},
+  VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,Buffers+2},
     {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1}};
   VkDescriptorPoolCreateInfo pool={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                                   .maxSets=1,.poolSizeCount=3,.pPoolSizes=sizes};
@@ -48,7 +48,7 @@ static const char *initialize(Vulkan *v) {
 void bs_vk_bind(Vulkan *v) {
   const Buffer *order[Buffers]={&v->camera,&v->draws,&v->geo.indices,&v->geo.vertices,
                                &v->atlas.metadata,&v->tables,&v->pixels,&v->aux};
-  VkDescriptorBufferInfo info[Buffers];
+  VkDescriptorBufferInfo info[Buffers],slices={v->geo.slices.handle,0,v->geo.slices.size},rays={v->rays.handle,0,v->rays.size};
   VkWriteDescriptorSet writes[Bindings];
   for (unsigned i=0;i<Bindings;i++) {
     writes[i]=(VkWriteDescriptorSet){.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -60,12 +60,14 @@ void bs_vk_bind(Vulkan *v) {
   }
   VkWriteDescriptorSetAccelerationStructureKHR accel={
     .sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
-    .accelerationStructureCount=1,.pAccelerationStructures=&v->geo.top.handle};
+    .accelerationStructureCount=1,.pAccelerationStructures=&v->geo.tops[0].handle};
   writes[Rays].descriptorType=VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
   writes[Rays].pNext=&accel;
   VkDescriptorImageInfo image={v->atlas.sampler,v->atlas.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
   writes[Textures].descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   writes[Textures].pImageInfo=&image;
+  writes[Slices].pBufferInfo=&slices;
+  writes[EyeRays].pBufferInfo=&rays;
   v->fn.UpdateDescriptorSets(v->device,Bindings,writes,0,NULL);
 }
 

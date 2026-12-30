@@ -53,14 +53,6 @@ static size_t pixel_planes(const Exposure *e) {
   return (e->world->c[BS_CAM_DENOISE_PASSES]>0.f ? 2u : 1u)+
          ((e->media || e->matte) ? 1u : 0u)+(e->groups ? 1u : 0u);
 }
-static bool same_v3(V a,V b) { return a.x==b.x && a.y==b.y && a.z==b.z; }
-static bool static_regolith(const Object *o) {
-  // Scene3D.regolith always writes close_origin.w == 1 even when open == close.
-  return o->m.finish.w==BS_DRAW_REGOLITH && o->m.close_origin.w==1.f &&
-         same_v3(o->open.b.x,o->close.b.x) && same_v3(o->open.b.y,o->close.b.y) &&
-         same_v3(o->open.b.z,o->close.b.z) && same_v3(o->open.o,o->close.o);
-}
-
 // Reject before looking up a device or touching the exposure. Every extra
 // shader path must opt in here, including new negative draw tags.
 static const char *vk_supports(const Exposure *e,unsigned *bits) {
@@ -71,7 +63,7 @@ static const char *vk_supports(const Exposure *e,unsigned *bits) {
   if (w->spheres) return "Vulkan does not support SphereCloud3D";
   if (w->mediums) return "Vulkan does not support Medium3D";
   if (w->bank->grooms) return "Vulkan does not support grooms";
-  if (w->bank->deform) return "Vulkan does not support motion blur";
+  if (w->bank->deform) return "Vulkan does not support meshes that deform during the exposure";
   if (c[BS_CAM_DI_CANDIDATES]) return "Vulkan does not support reservoir reuse";
   if (c[BS_CAM_PROBE_ITERS]) return "Vulkan does not support probe grids";
   if (c[BS_CAM_PHOTONS]) return "Vulkan does not support photon caustics";
@@ -94,7 +86,11 @@ static const char *vk_supports(const Exposure *e,unsigned *bits) {
     const Object *o=w->objects+j;
     const Material *m=&o->m;
     if (mat_ext_unsupported(o->ext,o->mask!=0u)) return "Vulkan does not support MatExt";
-    if (o->canopy || (o->moves && !static_regolith(o))) return "Vulkan does not support moving instances";
+    if (o->canopy) return "Vulkan does not support grooms";
+    if (bs_vk_moves(o)) {
+      if (m->finish.w) return "Vulkan does not support moving instances of lights, cards or mist";
+      if (o->mask) key|=MotionOn;
+    }
     switch ((int)m->finish.w) {
       case BS_DRAW_FOG: case BS_DRAW_MIST: case BS_DRAW_CONTACT_SHADOWS: continue;
       case BS_DRAW_DIRECTIONAL: key|=SunOn; continue;
@@ -149,6 +145,7 @@ static const char *capacity(const Vulkan *v,const Exposure *e,unsigned bits) {
   const World *w=e->world;
   if (w->count>v->limits.maxInstanceCount || w->count>0x1000000u)
     return "Vulkan scene exceeds instance limit";
+  if (w->count>262144 && bs_vk_slices(w)>1) return "Vulkan scene has too many instances for motion blur";
   size_t limit=v->properties.limits.maxStorageBufferRange;
   if (v->maxAllocation<limit) limit=v->maxAllocation;
   size_t planes=pixel_planes(e);
@@ -213,7 +210,7 @@ static const char *frame(Vulkan *v,const Exposure *e,size_t count,size_t read_by
   bool has_ext=world_has_mat_ext(w,bits) || has_fa;
   size_t ext_bytes=has_ext ? (size_t)w->count*16u : 0;
   size_t cam_bytes=sizeof(Batch)+tail+fa_bytes+ext_bytes;
-  Batch b={.width=e->width,.height=e->height,.mode=e->control|(e->guide ? 0x80000000u : 0u),.count=max_samples(w),
+  Batch b={.width=e->width,.height=e->height,.mode=e->control|(e->guide ? 0x80000000u : 0u)|(e->rays ? 0x40000000u : 0u),.count=max_samples(w),
     .stellar=w->stellar ? 1u : 0u,.orbit=w->orbit ? (uint32_t)(w->orbit-w->objects) : UINT32_MAX,
     .draws=w->count,.lights=w->light_count,.sky=v->atlas.offset,.light_tree=lt ? 1u : 0u,.env_p=w->env_p,
     .sw=w->dome ? w->dome->width : 1,.sh=w->dome ? w->dome->height : 1,
@@ -268,6 +265,9 @@ static const char *frame(Vulkan *v,const Exposure *e,size_t count,size_t read_by
   v->fn.CmdCopyBuffer(v->cmd,v->frame.handle,v->camera.handle,1,&cam);
   v->fn.CmdCopyBuffer(v->cmd,v->frame.handle,v->draws.handle,1,&draws);
   bs_vk_barrier(v,BS_TRANSFER,VK_ACCESS_TRANSFER_WRITE_BIT,BS_COMPUTE,VK_ACCESS_SHADER_READ_BIT);
+  size_t rays=(e->rays ? count : 1)*sizeof(V2);
+  BS_CHECK(bs_vk_buffer(v,&v->rays,rays,BS_STORAGE|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,false));
+  if (e->rays) BS_CHECK(bs_vk_buffer(v,&v->raysRead,rays,VK_BUFFER_USAGE_TRANSFER_DST_BIT,true));
   BS_CHECK(bs_vk_buffer(v,&v->aux,(e->backdrop ? count : 1)*sizeof(V4),BS_STORAGE,true));
   if (e->backdrop) memcpy(v->aux.host,e->backdrop,count*sizeof(V4));
   // Keep Pixel at 96 bytes: optional glossy lobe, eye-media/matte, and light-group planes.
@@ -358,6 +358,12 @@ static const char *expose(Vulkan *v,VkDenoise *dn,Exposure *e,uint64_t owner,uns
       v->fn.CmdPushConstants(v->cmd,v->layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof t,&t);
       v->fn.CmdDispatch(v->cmd,(e->width+7)/8,(h+7)/8,1);
       if (y+h==e->height && t.end==samples) {
+        if (e->rays) {
+          bs_vk_barrier(v,BS_COMPUTE,VK_ACCESS_SHADER_WRITE_BIT,BS_TRANSFER,VK_ACCESS_TRANSFER_READ_BIT);
+          VkBufferCopy copy={0,0,n*sizeof(V2)};
+          v->fn.CmdCopyBuffer(v->cmd,v->rays.handle,v->raysRead.handle,1,&copy);
+          bs_vk_barrier(v,BS_TRANSFER,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
+        }
         if (gpu_denoise) {
           vk_denoise_record(v,dn,e,denoise_passes,samples,need_host_raw,raw_bytes);
         } else {
@@ -374,6 +380,10 @@ static const char *expose(Vulkan *v,VkDenoise *dn,Exposure *e,uint64_t owner,uns
   BS_VK(v->fn.WaitForFences(v->device,1,&v->fences[(v->submitted-1)%Ring],1,UINT64_MAX));
   double traced=now_ms();
   size_t readback_bytes=0;
+  if (e->rays) {
+    memcpy(e->rays,v->raysRead.host,n*sizeof(V2));
+    readback_bytes+=n*sizeof(V2);
+  }
   if (need_host_raw) {
     readback_bytes+=raw_bytes;
     const Pixel *pixels=v->read.host;
@@ -392,7 +402,7 @@ static const char *expose(Vulkan *v,VkDenoise *dn,Exposure *e,uint64_t owner,uns
         .z=r->normal_z.w,.rough=r->tint_rough.w,.id=r->id,.second=r->second};
       if (aov_plane) {
         const Pixel *mp=pixels+media_plane*n+i;
-        if (media) e->media[i]=(PtMedia){mp->total.xyz,mp->normal_z.xyz,mp->tint_rough.xyz};
+        if (media) e->media[i]=(PtMedia){mp->total.xyz,mp->normal_z.xyz,mp->tint_rough.xyz,1e30f};
         if (matte) e->matte[i]=mp->worst.xyz;
       }
       if (groups) {
@@ -417,7 +427,7 @@ static const char *expose(Vulkan *v,VkDenoise *dn,Exposure *e,uint64_t owner,uns
     if (st[0]!=UINT32_MAX) return "Vulkan produced an invalid path sample";
     memcpy(e->output,v->read.host,plane_bytes);
     e->denoised=true;
-    readback_bytes=plane_bytes+VkDenoiseStatusBytes;
+    readback_bytes+=plane_bytes+VkDenoiseStatusBytes;
   }
   if (split && e->glossy && !e->denoised) e->has_glossy=true;
   if (getenv("BLOODSHOT_GPU_INFO")) {
@@ -473,6 +483,22 @@ static void close_at_exit(void) {
   Thread *t=pthread_getspecific(key);
   if (t) { pthread_setspecific(key,NULL); dispose(t); }
 }
+#ifdef __GLIBC__
+extern int on_exit(void (*)(int,void *),void *);
+extern void _exit(int);
+// NVIDIA recompiles ray query pipelines on its own threads for as long as the
+// device is used. Those threads can corrupt the heap while the device closes or
+// the driver unloads, and nothing can stop or await them, so end the process
+// here with its files flushed. Handlers registered earlier do not run.
+static void end_at_exit(int status,void *unused) { (void)unused; fflush(NULL); _exit(status); }
+#endif
+static void register_exit(uint32_t vendor) {
+#ifdef __GLIBC__
+  if (vendor==0x10DE && !on_exit(end_at_exit,NULL)) return;
+#endif
+  (void)vendor;
+  atexit(close_at_exit);
+}
 #endif
 static void initialize(void) { ready=pthread_key_create(&key,drop)==0; }
 
@@ -501,7 +527,7 @@ const char *pt_vulkan(Scene *s,Exposure *e,bool force) {
 #ifndef _WIN32
     // Registered after the driver loads so it runs before the driver's handlers.
     static atomic_flag registered=ATOMIC_FLAG_INIT;
-    if (!atomic_flag_test_and_set(&registered)) atexit(close_at_exit);
+    if (!atomic_flag_test_and_set(&registered)) register_exit(v->properties.vendorID);
 #endif
   }
   if (v->software && !force) return "software adapter";

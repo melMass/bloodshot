@@ -60,6 +60,8 @@ fn trace(@builtin(workgroup_id) block:vec3u,@builtin(local_invocation_index) lan
         if(hasStar && cam.stellar!=0u) {pixel.samples=limb(p,pixel.samples);}
     }
     if(split && cam.first!=0u) {gpix=pixels[i+strip];}
+    // The media plane keeps the nearest eye-ray distance in total.w.
+    mpix.total.w=far;
     if((hasMedia || hasMatte) && cam.first!=0u) {mpix=pixels[i+moff];}
     if(hasGroups && cam.first!=0u) {lg0=pixels[i+goff];lg1=pixels[i+goff+strip];}
     let meter=hasStar && cam.stellar!=0u && cam.quality.z==0.;
@@ -114,7 +116,7 @@ fn trace(@builtin(workgroup_id) block:vec3u,@builtin(local_invocation_index) lan
             pixel.third=peak(v);
         }
         if(hasMedia) {
-            mpix.total+=vec4f(finiteVec(s.vol),0.);
+            mpix.total=vec4f(mpix.total.xyz+finiteVec(s.vol),min(mpix.total.w,s.reach));
             mpix.normalZ+=vec4f(finiteVec(s.sky),0.);
             mpix.tintRough+=vec4f(finiteVec(s.trans),0.);
         }
@@ -172,7 +174,7 @@ fn trace(@builtin(workgroup_id) block:vec3u,@builtin(local_invocation_index) lan
         }
         if(hasMedia) {
             let scale=cam.quality.w/count;
-            mpix.total=vec4f(mpix.total.xyz*scale,0.);
+            mpix.total=vec4f(mpix.total.xyz*scale,mpix.total.w);
             mpix.normalZ=vec4f(mpix.normalZ.xyz*scale,0.);
             mpix.tintRough=vec4f(saturate(mpix.tintRough.xyz/count),0.);
         }

@@ -195,13 +195,24 @@ vec3 detailGrain(inout Surface s,Object m,vec3 p,float width,bool hasDom,Domain 
     }
     return slope*(amplitude*strength*.5);
 }
+// Keeps the silhouette rigid and rotates the texture in its local basis.
+// travel is the whole displacement over the shutter.
+vec3 rollGrain(vec3 p,mat3 b,vec3 travel) {
+    float way=length(travel.xz),radius=length(b[0]);
+    if (way<=1.e-7 || radius<=1.e-7) return p;
+    vec3 axis=(vec3(travel.z,0,-travel.x)*b)/(radius*way);
+    float angle=-sliceTime*way/radius,c=cos(angle);
+    return c*p+sin(angle)*cross(axis,p)+(1.-c)*dot(axis,p)*axis;
+}
 void applyDetail(inout Surface s,Object m,vec3 lp,vec2 st,vec2 u,vec2 v,vec3 ab,vec3 ac,
                  vec3 rd,float width,mat3 frame,mat3 f,bool source,Domain dom,
-                 float baseCoatRough,float wetTex,inout vec3 bump) {
+                 float baseCoatRough,float wetTex,vec3 travel,inout vec3 bump) {
     if (m.finish.y>0. || m.detail.w>0.) {
         float pitch=source ? domainWidth(dom,ab,ac,rd,width,frame) : width;
         vec3 p=(source ? dom.p : lp)*m.detail.x;
         bool inst=m.finish.w==0.;
+        if (hasMotion && m.closeOffset.w==2. && (m.cone.w==3. || m.cone.w==7.))
+            p=rollGrain(p,mat3(m.x.xyz,m.y.xyz,m.z.xyz),travel);
         if (inst && m.cone.w==7.) detailAgate(s,p,pitch*m.detail.x,m.finish.y);
         else if (inst && m.cone.w==8.) {
             if (m.detail.x>0.) {
